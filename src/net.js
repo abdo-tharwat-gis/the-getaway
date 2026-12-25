@@ -3,7 +3,10 @@
  * Replaces the socket.io client with the same small surface the scene uses:
  * .on(event, cb), .emit(event, payload, ack), .connected.
  */
+let shared = null;
+
 export function io(url) {
+  if (shared) return shared;
   const target = url || `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}/api/ws`;
   const handlers = new Map();
   let ws = null;
@@ -86,5 +89,6 @@ export function io(url) {
   };
 
   connect();
+  shared = api;
   return api;
 }

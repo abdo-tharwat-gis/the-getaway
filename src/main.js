@@ -59,6 +59,14 @@ const paint = () => {
   }).catch(() => { painted = ''; });
 };
 paint();
+
+// Warm the match code and the socket in the background, so the first tap does
+// not wait for either. The home screen is already on screen when this runs.
+setTimeout(() => {
+  import('./game.js').catch(() => {});
+  import('./net.js').then((mod) => mod.io()).catch(() => {});
+}, 350);
+
 window.addEventListener('resize', () => {
   clearTimeout(window.__paintTimer);
   window.__paintTimer = setTimeout(paint, 300);

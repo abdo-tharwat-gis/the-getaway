@@ -1,4 +1,4 @@
-import Phaser from 'phaser';
+import { Scene, Geom } from '../mini.js';
 import { io } from '../net.js';
 import * as art from './art.js';
 
@@ -47,7 +47,7 @@ function formatError(code) {
   return messages[code] || code || 'Something went wrong. Please try again.';
 }
 
-export default class GameScene extends Phaser.Scene {
+export default class GameScene extends Scene {
   constructor() {
     super('GameScene');
     this.mode = 'menu';
@@ -70,6 +70,9 @@ export default class GameScene extends Phaser.Scene {
     this.textField = null;
     this.difficulty = (typeof window !== 'undefined' && window.__difficulty?.()) || 'normal';
     this.tokenPositions = { runner: null, hunter: null };
+    this.roundLog = [];
+    this.logRoundIndex = null;
+    this.lastLoggedEvent = '';
   }
 
   create() {
@@ -107,6 +110,13 @@ export default class GameScene extends Phaser.Scene {
     });
     this.socket.on('game:view', (view) => {
       const previousTurn = this.gameView?.turn;
+      if (view.roundIndex !== this.logRoundIndex) { this.roundLog = []; this.logRoundIndex = view.roundIndex; }
+      const logged = (view.lastEvent || '').replace(/Turn \d+\/\d+\.?/g, '').trim();
+      if (logged && logged !== this.lastLoggedEvent) {
+        this.roundLog.unshift({ turn: view.turn, text: view.lastEvent });
+        this.roundLog = this.roundLog.slice(0, 6);
+        this.lastLoggedEvent = logged;
+      }
       this.gameView = view;
       this.playerIndex = view.ownIndex;
       if (this.lastRole !== view.role) {
@@ -177,6 +187,7 @@ export default class GameScene extends Phaser.Scene {
       else if (this.inputMode === 'name') this.saveName();
     });
     this.scale.on('resize', () => this.render());
+    if (this.socket?.connected) this.handleConnected();
 
     const params = new URLSearchParams(window.location.search);
     const inviteCode = params.get('room');
@@ -215,7 +226,9 @@ export default class GameScene extends Phaser.Scene {
   }
 
   handleConnected() {
+    if (this.room) return;
     this.runIntent();
+    if (this.room) return;
     const saved = this.readSession();
     if (saved?.code && saved?.token) {
       this.socket.emit('room:rejoin', saved, (result) => {
@@ -380,6 +393,7 @@ export default class GameScene extends Phaser.Scene {
       this.statusMessage = '';
       window.history.replaceState({}, '', window.location.pathname);
       this.render();
+      window.__showHome?.();
     });
   }
 
@@ -456,7 +470,7 @@ export default class GameScene extends Phaser.Scene {
 
     container.setSize(w, h);
     if (!disabled) {
-      container.setInteractive(new Phaser.Geom.Rectangle(-w / 2, -h / 2, w, h), Phaser.Geom.Rectangle.Contains);
+      container.setInteractive(new Geom.Rectangle(-w / 2, -h / 2, w, h), Geom.Rectangle.Contains);
       const rest = () => {
         glow.setFillStyle(0xffffff, 0);
         container.setScale(1);
@@ -501,7 +515,7 @@ export default class GameScene extends Phaser.Scene {
 
   render() {
     if (!this.children) return;
-    if (this.mode === 'menu' && !window.__intent) {
+    if (this.mode === 'menu' && !window.__intent && !this.room) {
       this.children.removeAll(true);
       window.__showHome?.();
       return;
@@ -710,24 +724,78 @@ export default class GameScene extends Phaser.Scene {
     const m = this.getBoardMetrics(w, h);
     this.lastBoardLayout = m;
     this.drawCity(m, v);
-    art.streetStrip(this, w, m.y + m.boardH + 12, h - 132 - 24, v.city.seed || 3);
     this.drawBoardMarkers(m, v);
     this.drawRoute(m, v);
+    const situationTop = m.y + m.boardH + 12;
+    const panelH = Math.min(296, Math.max(240, h - 132 - 24 - situationTop));
+    this.drawSituation(w, m, v, panelH, roleRunner);
 
-    const infoY = m.y + m.boardH + 20;
-    const known = roleRunner ? `HUNTER AT  ${v.hunter.x + 1},${v.hunter.y + 1}` : (v.runner ? `RUNNER SPOTTED  ${v.runner.x + 1},${v.runner.y + 1}` : (v.lastKnownRunner ? `LAST PING  ${v.lastKnownRunner.x + 1},${v.lastKnownRunner.y + 1}  ·  ${v.lastSeenAge} TURN(S) AGO` : 'NO SIGNAL'));
-    this.addLabel(w / 2, infoY, known, 11, roleRunner ? '#ffac84' : (v.runner ? COLORS.cyanText : COLORS.amberText), 'center', 'bold');
-    this.addLabel(w / 2, infoY + 21, this.statusMessage || v.lastEvent, 10, '#9bacc0');
-
-    const abilityY = h - 132;
+    const abilityY = situationTop + panelH + 34;
     this.drawAbilityButtons(w, abilityY, v);
     const lockLabel = this.locked ? 'MOVE LOCKED  ·  WAITING FOR OPPONENT' : (this.selectedPath.length ? `LOCK IN ${this.selectedPath.length} STEP${this.selectedPath.length === 1 ? '' : 'S'}` : 'LOCK IN POSITION');
-    this.addButton(w / 2, h - 51, Math.min(440, w - 30), 52, lockLabel, () => this.submitMove(), {
+    this.addButton(w / 2, abilityY + 66, Math.min(440, w - 30), 52, lockLabel, () => this.submitMove(), {
       fill: this.locked ? 0x172331 : 0x123b4a,
       stroke: this.locked ? 0x334558 : COLORS.cyan,
       textColor: this.locked ? '#71849a' : '#a0f2f4',
       disabled: this.locked,
       fontSize: 13
+    });
+  }
+
+  drawSituation(w, m, v, panelH, roleRunner) {
+    const top = m.y + m.boardH + 12;
+    const pw = Math.min(460, w - 24);
+    this.addPanel(w / 2, top + panelH / 2, pw, panelH, 0x0b141d);
+
+    const left = w / 2 - pw / 2 + 14;
+    const right = w / 2 + pw / 2 - 14;
+    const rule = (y) => {
+      const g = this.add.graphics();
+      g.fillStyle(0x2a3a4a, 0.85);
+      g.fillRect(left, y, pw - 28, 1);
+    };
+
+    this.addLabel(left, top + 15, `SITUATION  ·  TURN ${v.turn} / ${v.maxTurns}`, 9, COLORS.muted, 'left', 'bold').setLetterSpacing(1.6);
+    this.addLabel(right, top + 15, `SCORE  ${v.scores[0]} — ${v.scores[1]}`, 9, COLORS.muted, 'right', 'bold');
+
+    const eventText = this.statusMessage || v.lastEvent || 'Waiting for the city to move.';
+    const eventLabel = this.addLabel(left, top + 38, eventText, 12, roleRunner ? '#bfe9ee' : '#ffd0b4', 'left', 'bold');
+    if (eventLabel?.setWordWrapWidth) eventLabel.setWordWrapWidth(pw - 28);
+
+    const known = roleRunner
+      ? `HUNTER AT  ${v.hunter.x + 1},${v.hunter.y + 1}`
+      : (v.runner
+        ? `RUNNER SPOTTED  ${v.runner.x + 1},${v.runner.y + 1}`
+        : (v.lastKnownRunner ? `LAST PING  ${v.lastKnownRunner.x + 1},${v.lastKnownRunner.y + 1}  ·  ${v.lastSeenAge} TURN(S) AGO` : 'NO SIGNAL YET'));
+    this.addLabel(left, top + 70, known, 11, roleRunner ? '#ffac84' : (v.runner ? COLORS.cyanText : COLORS.amberText), 'left', 'bold');
+
+    rule(top + 92);
+    this.addLabel(left, top + 104, 'ROUND LOG', 8, '#6f8296', 'left', 'bold').setLetterSpacing(1.6);
+    const entries = this.roundLog.slice(0, 3);
+    if (!entries.length) this.addLabel(left, top + 124, 'The chase has just begun.', 10, '#7e8fa2', 'left');
+    entries.forEach((entry, index) => {
+      const age = ['#9fb4c8', '#8aa0b4', '#78909f'][index] || '#78909f';
+      const y = top + 124 + index * 20;
+      this.addLabel(left, y, `T${entry.turn}`, 9, '#5d7286', 'left');
+      const row = this.addLabel(left + 32, y, entry.text, 10, age, 'left');
+      if (row?.setWordWrapWidth) row.setWordWrapWidth(pw - 62);
+    });
+
+    rule(top + 190);
+    const drops = v.packages.filter((p) => !p.collected).map((p) => `${p.x + 1},${p.y + 1}`).join('  ·  ');
+    this.addLabel(left, top + 202, 'OBJECTIVES', 8, '#6f8296', 'left', 'bold').setLetterSpacing(1.6);
+    this.addLabel(left, top + 220, `◆  INTEL   ${drops || 'ALL SECURED'}`, 10, COLORS.amberText, 'left');
+    this.addLabel(left, top + 240, `E  EXTRACTION   ${v.exit.x + 1},${v.exit.y + 1}`, 10, '#8ce8b1', 'left');
+
+    rule(top + 262);
+    const items = [
+      { text: '◆  INTEL', color: COLORS.amberText },
+      { text: 'E  EXTRACTION', color: '#8ce8b1' },
+      { text: '●  YOU', color: roleRunner ? COLORS.cyanText : '#ffac84' },
+      { text: '●  RIVAL', color: roleRunner ? '#ffac84' : COLORS.cyanText }
+    ];
+    items.forEach((item, index) => {
+      this.addLabel(w / 2 - pw / 2 + 20 + index * ((pw - 40) / 4) + ((pw - 40) / 8), top + 278, item.text, 8, item.color, 'center', 'bold');
     });
   }
 
