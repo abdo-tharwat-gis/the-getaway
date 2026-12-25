@@ -522,15 +522,20 @@ export default class GameScene extends Phaser.Scene {
     this.addLabel(w / 2, centerY - 64, 'OUTTHINK THE PURSUIT.', clamp(w * 0.022, 12, 16), '#c8b28c', 'center', 'bold');
     this.addLabel(w / 2, centerY - 34, 'One runner. One hunter. One city that never gives you the same chase twice.', 11, '#8f9aa6');
 
+    // Soft scrim so the control stack sits on a calm surface above the city.
+    const scrim = this.add.graphics();
+    scrim.fillGradientStyle(0x02060b, 0x02060b, 0x02060b, 0x02060b, 0, 0, 0.86, 0.86);
+    scrim.fillRect(0, centerY - 104, w, h - (centerY - 104));
+
     // Primary action.
     this.addButton(w / 2, centerY + 36, bw, 50, 'CREATE PRIVATE ROOM', () => this.createRoom(), {
       fill: 0xf2b64c, topFill: 0xffd27a, stroke: 0xffe0a3, textColor: '#1a1206', fontSize: 15, radius: 12
     });
 
     // Computer block: its own surface, with the difficulty row inside it.
-    const blockTop = centerY + 68;
+    const blockTop = centerY + 74;
     const blockH = 104;
-    this.addPanel(w / 2, blockTop + blockH / 2, bw, blockH, 0x14161a);
+    this.addPanel(w / 2, blockTop + blockH / 2, bw, blockH, 0x181d24);
     const accent = this.add.graphics();
     accent.fillStyle(0xf2b64c, 0.9);
     accent.fillRoundedRect(w / 2 - bw / 2 + 10, blockTop + 8, 2, 18, 1);
@@ -558,11 +563,11 @@ export default class GameScene extends Phaser.Scene {
     });
 
     // Secondary actions.
-    this.addButton(w / 2, centerY + 198, bw, 42, 'JOIN WITH ROOM CODE', () => { this.joinCode = ''; this.mode = 'joining'; this.statusMessage = ''; this.render(); }, { fill: 0x14161a, topFill: 0x1b1e23, stroke: 0x3a3f46, fontSize: 13, radius: 10 });
-    this.addButton(w / 2, centerY + 244, bw, 32, `CALLSIGN  ·  ${this.name}`, () => { this.inputMode = 'name'; this.name = ''; this.render(); }, { fill: 0x0e1013, topFill: 0x141619, stroke: 0x2c3036, textColor: '#7d8794', fontSize: 10, bold: false, radius: 8 });
+    this.addButton(w / 2, centerY + 210, bw, 42, 'JOIN WITH ROOM CODE', () => { this.joinCode = ''; this.mode = 'joining'; this.statusMessage = ''; this.render(); }, { fill: 0x14161a, topFill: 0x1b1e23, stroke: 0x3a3f46, fontSize: 13, radius: 10 });
+    this.addButton(w / 2, centerY + 254, bw, 32, `CALLSIGN  ·  ${this.name}`, () => { this.inputMode = 'name'; this.name = ''; this.render(); }, { fill: 0x0e1013, topFill: 0x141619, stroke: 0x2c3036, textColor: '#7d8794', fontSize: 10, bold: false, radius: 8 });
     if (this.inputMode === 'name') {
-      this.addLabel(w / 2, centerY + 288, 'TYPE YOUR CALLSIGN, THEN PRESS ENTER', 9, '#e8c07a');
-      this.addPanel(w / 2, centerY + 322, Math.min(300, w - 60), 44, 0x14161a);
+      this.addLabel(w / 2, centerY + 298, 'TYPE YOUR CALLSIGN, THEN PRESS ENTER', 9, '#e8c07a');
+      this.addPanel(w / 2, centerY + 332, Math.min(300, w - 60), 44, 0x14161a);
     }
     if (this.statusMessage) this.addLabel(w / 2, h - 58, this.statusMessage, 11, COLORS.amberText);
     const foot = this.addLabel(w / 2, h - 40, 'SOLO VS THE CITY  ·  OR A PRIVATE MATCH FOR TWO', 9, '#6c7683');
