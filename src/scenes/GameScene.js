@@ -698,13 +698,27 @@ export default class GameScene extends Scene {
     if (this.statusMessage) this.addLabel(w / 2, h - 52, this.statusMessage, 11, COLORS.amberText);
   }
 
+  isWide(w, h) {
+    return w >= 900 && w / h >= 1.25;
+  }
+
   getBoardMetrics(w, h) {
     const city = this.gameView.city;
-    const tile = Math.floor(clamp(Math.min((w - 30) / city.width, (h * 0.83 - 235) / city.height, 38), 15, 38));
+    if (this.isWide(w, h)) {
+      // Desktop: the plate keeps its proportions on the left at full height,
+      // and the panel and actions get their own rail on the right.
+      const tile = Math.floor(clamp(Math.min((h - 150) / city.height, (w * 0.6) / city.width), 15, 52));
+      const boardW = tile * city.width;
+      const boardH = tile * city.height;
+      const x = 28;
+      const y = Math.round((h - boardH) / 2 + 12);
+      return { tile, x, y, boardW, boardH };
+    }
+    const tile = Math.floor(clamp(Math.min((w - 30) / city.width, (h * 0.83 - 275) / city.height, 38), 15, 38));
     const boardW = tile * city.width;
     const boardH = tile * city.height;
     const x = (w - boardW) / 2;
-    const y = clamp(h * 0.17, 104, 156);
+    const y = clamp(h * 0.17, 112, 164);
     return { tile, x, y, boardW, boardH };
   }
 
@@ -716,9 +730,8 @@ export default class GameScene extends Scene {
     this.addLabel(18, 18, 'THE GETAWAY', 12, COLORS.cyanText, 'left', 'bold');
     this.addLabel(w - 18, 18, `ROUND ${v.roundNumber} / 2`, 11, COLORS.muted, 'right', 'bold');
     this.addLabel(w / 2, 18, roleRunner ? 'YOU ARE THE RUNNER' : 'YOU ARE THE HUNTER', 12, roleColor, 'center', 'bold');
-    this.addLabel(w / 2, 48, `TURN ${v.turn} / ${v.maxTurns}     ·     ${roleRunner ? `${v.packages.filter((p) => p.collected).length}/2 INTEL SECURED` : 'TRACK THE RUNNER'}`, 11, COLORS.muted);
-    const opponent = this.room?.players?.[1 - v.ownIndex];
-    if (opponent && !opponent.online) this.addLabel(w / 2, 76, 'OPPONENT OFFLINE · WAITING FOR RECONNECTION', 10, COLORS.amberText, 'center', 'bold');
+    this.addLabel(w / 2, 48, `TURN ${v.turn} / ${v.maxTurns}  ·  ${roleRunner ? `${v.packages.filter((p) => p.collected).length}/2 INTEL` : 'TRACK THE RUNNER'}  ·  ${v.opponentLocked ? 'RIVAL COMMITTED' : 'RIVAL PLANNING'}`, 10, v.opponentLocked ? COLORS.amberText : COLORS.muted);
+    if (!this.isWide(w, h)) this.drawPlayerStatus(w, h, v, roleRunner);
 
     const m = this.getBoardMetrics(w, h);
     this.lastBoardLayout = m;
@@ -726,29 +739,94 @@ export default class GameScene extends Scene {
     this.drawCity(m, v);
     this.drawBoardMarkers(m, v);
     this.drawRoute(m, v);
-    const situationTop = m.y + m.boardH + 12;
-    const panelH = Math.min(296, Math.max(240, h - 132 - 24 - situationTop));
-    this.drawSituation(w, m, v, panelH, roleRunner);
 
-    const abilityY = situationTop + panelH + 34;
-    this.drawAbilityButtons(w, abilityY, v);
     const lockLabel = this.locked ? 'MOVE LOCKED  ·  WAITING FOR OPPONENT' : (this.selectedPath.length ? `LOCK IN ${this.selectedPath.length} STEP${this.selectedPath.length === 1 ? '' : 'S'}` : 'LOCK IN POSITION');
-    this.addButton(w / 2, abilityY + 66, Math.min(440, w - 30), 52, lockLabel, () => this.submitMove(), {
+    const lockButton = (cx, cy, bw) => this.addButton(cx, cy, bw, 52, lockLabel, () => this.submitMove(), {
       fill: this.locked ? 0x172331 : 0x123b4a,
       stroke: this.locked ? 0x334558 : COLORS.cyan,
       textColor: this.locked ? '#71849a' : '#a0f2f4',
       disabled: this.locked,
       fontSize: 13
     });
+
+    if (this.isWide(w, h)) {
+      this.drawPlayerStatus(w, h, v, roleRunner);
+      const railX = m.x + m.boardW + 34;
+      const railW = Math.min(430, w - railX - 28);
+      const railTop = m.y;
+      const panelH = Math.min(360, Math.max(280, m.boardH - 3 * 58 - 66 - 30));
+      const rect = { x: railX, y: railTop, w: railW, h: panelH };
+      this.drawSituation(w, m, v, panelH, roleRunner, rect);
+      const abilityTop = railTop + panelH + 26;
+      this.drawAbilityButtons(w, abilityTop, v, { x0: railX, width: railW, vertical: true });
+      lockButton(railX + railW / 2, abilityTop + 3 * 58 + 34, railW);
+      return;
+    }
+
+    const situationTop = m.y + m.boardH + 12;
+    const panelH = Math.min(296, Math.max(240, h - 132 - 24 - situationTop));
+    this.drawSituation(w, m, v, panelH, roleRunner);
+
+    const abilityY = situationTop + panelH + 34;
+    this.drawAbilityButtons(w, abilityY, v);
+    lockButton(w / 2, abilityY + 66, Math.min(440, w - 30));
   }
 
-  drawSituation(w, m, v, panelH, roleRunner) {
-    const top = m.y + m.boardH + 12;
-    const pw = Math.min(460, w - 24);
-    this.addPanel(w / 2, top + panelH / 2, pw, panelH, 0x0b141d);
+  drawPlayerStatus(w, h, v, roleRunner) {
+    const wide = this.isWide(w, h);
+    const me = roleRunner ? 'RUNNER' : 'HUNTER';
+    const rival = roleRunner ? 'HUNTER' : 'RUNNER';
+    const myCharges = roleRunner
+      ? `SPRINT ×${v.ownCharges.sprint}  ·  GHOST ×${v.ownCharges.ghost}`
+      : `BOOST ×${v.ownCharges.boost}  ·  SCAN ×${v.ownCharges.scan}`;
+    const intel = `${v.packages.filter((p) => p.collected).length}/2 INTEL`;
+    const opponent = this.room?.players?.[1 - v.ownIndex];
+    const rivalOffline = Boolean(opponent && !opponent.online);
+    const rivalState = rivalOffline ? 'OFFLINE · WAITING' : (v.opponentLocked ? 'MOVE COMMITTED' : 'STILL PLANNING');
+    const pills = [
+      { label: `YOU  ·  ${me}`, sub: `${intel}  ·  ${myCharges}`, color: roleRunner ? COLORS.cyanText : '#ffac84', dot: roleRunner ? COLORS.cyan : COLORS.amber },
+      { label: `RIVAL  ·  ${rival}`, sub: rivalState, color: roleRunner ? '#ffac84' : COLORS.cyanText, dot: roleRunner ? COLORS.amber : COLORS.cyan }
+    ];
+    if (!wide) {
+      // Phone: two status indicators side by side under the round line.
+      const gapP = 8;
+      const pwP = (w - 32 - gapP) / 2;
+      const cyP = 82;
+      pills.forEach((pill, index) => {
+        const cxP = 16 + pwP / 2 + index * (pwP + gapP);
+        this.addPanel(cxP, cyP, pwP, 42, 0x0d1620);
+        const dotP = this.add.graphics();
+        dotP.fillStyle(pill.dot, 1);
+        dotP.fillCircle(cxP - pwP / 2 + 11, cyP - 7, 3);
+        this.addLabel(cxP - pwP / 2 + 20, cyP - 7, pill.label, 9, pill.color, 'left', 'bold');
+        this.addLabel(cxP - pwP / 2 + 11, cyP + 10, pill.sub, 8, rivalOffline && index === 1 ? COLORS.amberText : '#8fa3b6', 'left');
+      });
+      return;
+    }
+    const pw = 244;
+    const gap = 10;
+    const startX = w - 28 - (pw * 2 + gap);
+    pills.forEach((pill, index) => {
+      const cx = startX + pw / 2 + index * (pw + gap);
+      const cy = 60;
+      this.addPanel(cx, cy, pw, 46, 0x0d1620);
+      const dot = this.add.graphics();
+      dot.fillStyle(pill.dot, 1);
+      dot.fillCircle(cx - pw / 2 + 14, cy, 3.4);
+      this.addLabel(cx - pw / 2 + 24, cy - 8, pill.label, 10, pill.color, 'left', 'bold');
+      this.addLabel(cx - pw / 2 + 24, cy + 10, pill.sub, 9, '#8fa3b6', 'left');
+    });
+    this.addLabel(w - 28, 96, v.opponentLocked ? 'RIVAL HAS COMMITTED · YOUR MOVE STAYS HIDDEN UNTIL BOTH LOCK' : 'RIVAL IS STILL PLANNING · BOTH MOVES RESOLVE TOGETHER', 9, '#6f8296', 'right');
+  }
 
-    const left = w / 2 - pw / 2 + 14;
-    const right = w / 2 + pw / 2 - 14;
+  drawSituation(w, m, v, panelH, roleRunner, rect) {
+    const top = rect ? rect.y : m.y + m.boardH + 12;
+    const pw = rect ? rect.w : Math.min(460, w - 24);
+    const cx = rect ? rect.x + pw / 2 : w / 2;
+    this.addPanel(cx, top + panelH / 2, pw, panelH, 0x0b141d);
+
+    const left = cx - pw / 2 + 14;
+    const right = cx + pw / 2 - 14;
     const rule = (y) => {
       const g = this.add.graphics();
       g.fillStyle(0x2a3a4a, 0.85);
@@ -795,7 +873,7 @@ export default class GameScene extends Scene {
       { text: '●  RIVAL', color: roleRunner ? '#ffac84' : COLORS.cyanText }
     ];
     items.forEach((item, index) => {
-      this.addLabel(w / 2 - pw / 2 + 20 + index * ((pw - 40) / 4) + ((pw - 40) / 8), top + 278, item.text, 8, item.color, 'center', 'bold');
+      this.addLabel(left + 6 + index * ((pw - 40) / 4) + ((pw - 40) / 8), top + 278, item.text, 8, item.color, 'center', 'bold');
     });
   }
 
@@ -957,7 +1035,7 @@ export default class GameScene extends Scene {
     });
   }
 
-  drawAbilityButtons(w, y, v) {
+  drawAbilityButtons(w, y, v, opts = {}) {
     const isRunner = v.role === 'runner';
     const abilities = isRunner ? [
       { id: 'move', label: 'MOVE  ·  2', sub: 'quiet route', charge: null },
@@ -969,12 +1047,13 @@ export default class GameScene extends Scene {
       { id: 'scan', label: `SCAN  ·  1  ×${v.ownCharges.scan}`, sub: 'reveal radius 4', charge: v.ownCharges.scan }
     ];
     const gap = 8;
-    const bw = (w - 30 - gap * 2) / 3;
+    const bw = opts.vertical ? opts.width : (w - 30 - gap * 2) / 3;
     abilities.forEach((ability, index) => {
-      const x = 15 + bw / 2 + index * (bw + gap);
+      const x = opts.vertical ? opts.x0 + bw / 2 : 15 + bw / 2 + index * (bw + gap);
+      const by = opts.vertical ? y + index * 58 : y;
       const selected = this.selectedAbility === ability.id;
       const disabled = this.locked || ability.charge === 0;
-      this.addButton(x, y, bw, 52, `${ability.label}\n${ability.sub}`, () => {
+      this.addButton(x, by, bw, 52, `${ability.label}\n${ability.sub}`, () => {
         this.selectedAbility = ability.id;
         this.selectedPath = [];
         this.statusMessage = '';
@@ -984,7 +1063,7 @@ export default class GameScene extends Scene {
         stroke: selected ? (isRunner ? COLORS.cyan : COLORS.amber) : COLORS.line,
         textColor: disabled ? '#66788c' : (selected ? '#ffffff' : '#b8c7d8'),
         disabled,
-        fontSize: clamp(w * 0.028, 9, 12),
+        fontSize: clamp((opts.vertical ? opts.width : w) * 0.028, 9, 12),
         bold: selected
       });
     });
