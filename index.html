@@ -3,21 +3,109 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="#080d16" />
+    <meta name="theme-color" content="#04070d" />
     <meta name="description" content="The Getaway — outthink the pursuit in a tactical 1v1 city chase." />
     <title>THE GETAWAY — Tactical Pursuit</title>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <style>
-      html,body{margin:0;height:100%;background:#04070d;overflow:hidden;-webkit-tap-highlight-color:transparent}
-      #boot{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:14px;background:radial-gradient(120% 80% at 50% 0%,#0b1a2a 0%,#04070d 60%);color:#e8eef6;font:700 26px/1.2 Inter,Arial,sans-serif;letter-spacing:.14em;transition:opacity .25s ease}
-      #boot small{font:600 10px/1 Inter,Arial,sans-serif;letter-spacing:.3em;color:#e8c07a;opacity:.85}
-      #boot i{display:block;width:46px;height:2px;background:#f2b64c;opacity:.9}
-      #boot.gone{opacity:0;pointer-events:none}
+      :root{
+        --gold:#f2b64c; --gold-hi:#ffd27a; --gold-line:#ffe0a3; --ink:#1a1206;
+        --plate:#181d24; --plate-line:#2f343b; --text:#e8eef6; --muted:#8f9aa6;
+      }
+      *{box-sizing:border-box}
+      html,body{margin:0;height:100%;background:#04070d;color:var(--text);
+        font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;
+        overflow:hidden;-webkit-tap-highlight-color:transparent;overscroll-behavior:none}
+      #home{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;
+        padding:0 16px;overflow:hidden;opacity:1;transition:opacity .18s ease}
+      #home.hidden{opacity:0;pointer-events:none}
+      #home-bg{position:absolute;inset:0;width:100%;height:100%;z-index:0}
+      #home-scrim{position:absolute;left:0;right:0;bottom:0;height:62%;z-index:1;pointer-events:none;
+        background:linear-gradient(180deg,rgba(4,7,13,0) 0%,rgba(4,7,13,.72) 32%,rgba(4,7,13,.93) 100%)}
+      #home-scroll{position:relative;z-index:2;width:100%;max-width:430px;height:100%;
+        display:flex;flex-direction:column;padding:12px 0 10px}
+      .howto{position:absolute;top:10px;right:0;z-index:3;border:1px solid #3a3f46;background:#14161a;
+        color:#cfd8e2;font:700 10px/1 Inter,Arial,sans-serif;letter-spacing:.12em;padding:9px 12px;
+        border-radius:8px;cursor:pointer}
+      .hero{position:relative;margin-top:44px;border-radius:16px;overflow:hidden;
+        border:1px solid #1d2b3a;box-shadow:0 18px 40px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.05);
+        background:#050b12;flex:0 0 auto;height:34vh;min-height:210px;max-height:320px;
+        display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px}
+      #hero-art{position:absolute;inset:0;width:100%;height:100%}
+      .hero-inner{position:relative;z-index:2;display:flex;flex-direction:column;align-items:center;gap:8px;
+        padding:0 10px;text-align:center}
+      .kicker{font:700 9px/1 Inter,Arial,sans-serif;letter-spacing:.26em;color:#e8c07a}
+      .wordmark{font:800 clamp(28px,9vw,42px)/1 Inter,Arial,sans-serif;letter-spacing:.01em;
+        text-shadow:0 6px 24px rgba(0,0,0,.7)}
+      .rule{width:52px;height:2px;background:var(--gold);opacity:.9;border-radius:2px}
+      .tag{margin-top:auto;padding-bottom:12px;font:800 12px/1 Inter,Arial,sans-serif;letter-spacing:.08em;color:#c8b28c;z-index:2;position:relative}
+      .sub{margin:10px 2px 0;font:400 11px/1.45 Inter,Arial,sans-serif;color:#a9b4c0;text-align:center;
+        text-shadow:0 1px 3px rgba(2,5,9,.95)}
+      .stack{margin-top:12px;display:flex;flex-direction:column;gap:12px;flex:1 1 auto;justify-content:flex-start}
+      .btn{width:100%;border:1px solid var(--plate-line);border-radius:12px;background:#14161a;color:var(--text);
+        font:700 14px/1 Inter,Arial,sans-serif;letter-spacing:.02em;padding:0 14px;height:50px;cursor:pointer;
+        transition:transform .06s ease,filter .06s ease,background .12s ease;touch-action:manipulation;
+        display:flex;align-items:center;justify-content:center;gap:8px}
+      .btn:active{transform:scale(.985);filter:brightness(1.18)}
+      .btn.gold{background:linear-gradient(180deg,var(--gold-hi),var(--gold));border-color:var(--gold-line);
+        color:var(--ink);font-size:15px;box-shadow:0 10px 24px rgba(242,182,76,.22),inset 0 1px 0 rgba(255,255,255,.45)}
+      .panel{background:linear-gradient(180deg,#1d222b,var(--plate));border:1px solid var(--plate-line);
+        border-radius:14px;padding:9px 10px 10px;box-shadow:0 14px 30px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.05);
+        position:relative}
+      .panel:before{content:"";position:absolute;left:10px;top:9px;width:2px;height:16px;background:var(--gold);border-radius:1px;opacity:.9}
+      .panel-kicker{font:800 9px/1 Inter,Arial,sans-serif;letter-spacing:.18em;color:#e8c07a;margin:2px 0 8px 14px}
+      .solo-btn{height:42px;background:linear-gradient(180deg,#272218,#1c1a14);border-color:var(--gold);
+        color:#ffd79a;font-size:14px}
+      .chips{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:8px}
+      .chip{height:26px;border-radius:7px;border:1px solid var(--plate-line);background:#101215;color:#8f9aa6;
+        font:700 9px/1 Inter,Arial,sans-serif;letter-spacing:.1em;cursor:pointer;transition:transform .06s ease}
+      .chip:active{transform:scale(.97)}
+      .chip.on{background:linear-gradient(180deg,var(--gold-hi),var(--gold));border-color:var(--gold-line);color:var(--ink)}
+      .btn.small{height:34px;font-size:10px;font-weight:600;color:#8f9aa6;background:#0e1013;border-color:#2c3036;letter-spacing:.08em}
+      .foot{margin-top:auto;padding:10px 0 2px;font:600 9px/1 Inter,Arial,sans-serif;letter-spacing:.14em;color:#6c7683;text-align:center}
+      #game-root{position:fixed;inset:0;z-index:2}
+      #game-root[hidden]{display:none}
+      #text-overlay{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;z-index:5}
+      #text-overlay[hidden]{display:none}
+      #text-overlay input{width:min(300px,70vw);height:48px;text-align:center;letter-spacing:.3em;font:700 18px/1 Inter,Arial,sans-serif;
+        color:#fff;background:#0d1117;border:1px solid #3a4149;border-radius:12px;outline:none}
+      @media (max-height:700px){.hero{height:26vh;min-height:170px}.sub{display:none}}
     </style>
   </head>
   <body>
-    <div id="boot"><small>A CITY PURSUIT</small>THE GETAWAY<i></i></div>
-    <div id="game-root" aria-label="The Getaway game"></div>
+    <div id="home">
+      <canvas id="home-bg" aria-hidden="true"></canvas>
+      <div id="home-scrim"></div>
+      <div id="home-scroll">
+        <button class="howto" id="btn-howto">HOW TO PLAY</button>
+        <div class="hero">
+          <canvas id="hero-art" aria-hidden="true"></canvas>
+          <div class="hero-inner">
+            <div class="kicker">A TWO-PLAYER CITY PURSUIT</div>
+            <div class="wordmark">THE GETAWAY</div>
+            <div class="rule"></div>
+          </div>
+          <div class="tag">OUTTHINK THE PURSUIT.</div>
+        </div>
+        <p class="sub">One runner. One hunter. One city that never gives you the same chase twice.</p>
+        <div class="stack">
+          <button class="btn gold" id="btn-create">CREATE PRIVATE ROOM</button>
+          <div class="panel">
+            <div class="panel-kicker">SINGLE PLAYER</div>
+            <button class="btn solo-btn" id="btn-solo">PLAY THE COMPUTER</button>
+            <div class="chips" id="chips">
+              <button class="chip" data-level="easy">EASY</button>
+              <button class="chip on" data-level="normal">NORMAL</button>
+              <button class="chip" data-level="hard">HARD</button>
+            </div>
+          </div>
+          <button class="btn" id="btn-join">JOIN WITH ROOM CODE</button>
+          <button class="btn small" id="btn-name">CALLSIGN&nbsp;&nbsp;·&nbsp;&nbsp;<span id="callsign">PLAYER</span></button>
+        </div>
+        <div class="foot">SOLO VS THE CITY&nbsp;&nbsp;·&nbsp;&nbsp;OR A PRIVATE MATCH FOR TWO</div>
+      </div>
+    </div>
+    <div id="game-root" hidden></div>
     <div id="text-overlay" hidden><input id="text-overlay-input" type="text" maxlength="6" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" aria-label="Room code or callsign" /></div>
     <script type="module" src="/src/main.js"></script>
   </body>

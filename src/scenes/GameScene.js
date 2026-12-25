@@ -68,7 +68,7 @@ export default class GameScene extends Phaser.Scene {
     this.shareUrl = '';
     this.textOverlay = null;
     this.textField = null;
-    this.difficulty = 'normal';
+    this.difficulty = (typeof window !== 'undefined' && window.__difficulty?.()) || 'normal';
     this.tokenPositions = { runner: null, hunter: null };
   }
 
@@ -215,6 +215,7 @@ export default class GameScene extends Phaser.Scene {
   }
 
   handleConnected() {
+    this.runIntent();
     const saved = this.readSession();
     if (saved?.code && saved?.token) {
       this.socket.emit('room:rejoin', saved, (result) => {
@@ -232,6 +233,19 @@ export default class GameScene extends Phaser.Scene {
         }
       });
     }
+  }
+
+  runIntent() {
+    const intent = window.__intent;
+    window.__intent = null;
+    if (!intent || this.room) return;
+    if (intent.type === 'create') this.createRoom();
+    else if (intent.type === 'solo') {
+      this.difficulty = intent.difficulty || this.difficulty;
+      this.startSolo();
+    } else if (intent.type === 'join') { this.mode = 'joining'; this.render(); }
+    else if (intent.type === 'name') { this.inputMode = 'name'; this.name = ''; this.render(); }
+    else if (intent.type === 'howto') { this.mode = 'howTo'; this.render(); }
   }
 
   handleKey(event) {
@@ -487,6 +501,11 @@ export default class GameScene extends Phaser.Scene {
 
   render() {
     if (!this.children) return;
+    if (this.mode === 'menu' && !window.__intent) {
+      this.children.removeAll(true);
+      window.__showHome?.();
+      return;
+    }
     this.children.removeAll(true);
     this.drawBackdrop();
     const w = this.scale.width;
