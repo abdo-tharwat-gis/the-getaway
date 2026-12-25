@@ -243,6 +243,7 @@ export default class GameScene extends Scene {
           this.mode = 'menu';
           this.statusMessage = 'Your previous room expired. Create or join a new one.';
           this.render();
+          window.__showHome?.();
         }
       });
     }
@@ -515,11 +516,9 @@ export default class GameScene extends Scene {
 
   render() {
     if (!this.children) return;
-    if (this.mode === 'menu' && !window.__intent && !this.room) {
-      this.children.removeAll(true);
-      window.__showHome?.();
-      return;
-    }
+    // The home screen is only ever shown by an explicit exit, never as a side
+    // effect of a render, so a render can never hide a live board.
+    if (this.mode !== 'menu') window.__showGame?.();
     this.children.removeAll(true);
     this.drawBackdrop();
     const w = this.scale.width;

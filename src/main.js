@@ -39,6 +39,11 @@ window.__showHome = () => {
   gameRoot.hidden = true;
 };
 
+window.__showGame = () => {
+  home.classList.add('hidden');
+  gameRoot.hidden = false;
+};
+
 window.__callsign = () => localStorage.getItem('getaway-name') || callsign;
 window.__difficulty = () => difficulty;
 
