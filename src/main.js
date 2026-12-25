@@ -64,9 +64,24 @@ window.addEventListener('resize', () => {
   window.__paintTimer = setTimeout(paint, 300);
 });
 
+// Warm the engine chunk in the background so the tap does not pay for the
+// download. This only fetches the module; it never starts a game.
+let warmEngine = null;
+const warm = () => {
+  if (warmEngine) return warmEngine;
+  warmEngine = import('./game.js').catch(() => { warmEngine = null; });
+  return warmEngine;
+};
+const scheduleWarm = () => {
+  const run = () => { if (document.visibilityState !== 'hidden') warm(); };
+  if ('requestIdleCallback' in window) requestIdleCallback(run, { timeout: 1200 });
+  else setTimeout(run, 600);
+};
+
 const invite = new URLSearchParams(window.location.search).get('room');
 let saved = null;
 try { saved = JSON.parse(sessionStorage.getItem('the-getaway-session-v1') || 'null'); } catch (_) { saved = null; }
 // A reload mid-match goes straight back to the seat; a fresh invite link goes to the join screen.
 if (saved?.code && saved?.token) boot({ type: 'rejoin' });
 else if (invite) boot({ type: 'join' });
+else if (false) scheduleWarm();

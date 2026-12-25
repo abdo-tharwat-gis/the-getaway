@@ -10,11 +10,11 @@ export const PAL = {
   near: 0x040a11,
   winWarm: 0xf2b64c,
   winCool: 0x6fd6e6,
-  asphalt: 0x080e15,
-  asphaltAlt: 0x0d1620,
+  asphalt: 0x0b131c,
+  asphaltAlt: 0x111c27,
   sidewalk: 0x3c4e60,
-  building: 0x2a4356,
-  buildingAlt: 0x335065,
+  building: 0x2f4a5e,
+  buildingAlt: 0x3a5970,
   buildingEdge: 0x77a7c0,
   shadow: 0x04070c,
   cyan: 0x48d7e8,
@@ -279,19 +279,24 @@ export function drawBoard(scene, m, view) {
 }
 
 function drawBlock(g, px, py, tile, gx, gy, seed) {
-  const pad = Math.max(1, tile * 0.07);
+  // Footprints vary per cell, so the blocks do not read as one grid of squares.
+  const pad = Math.max(1, tile * (0.03 + noise(gx, gy, seed + 31) * 0.13));
   const inner = tile - pad * 2;
-  // Cast shadow.
-  g.fillStyle(PAL.shadow, 0.75);
-  g.fillRoundedRect(px + pad + 1.5, py + pad + 2.5, inner, inner, 3);
-  // Body.
+  const wall = Math.max(1.5, tile * 0.09);
+  // Cast shadow, always the same light direction.
+  g.fillStyle(PAL.shadow, 0.8);
+  g.fillRoundedRect(px + pad + wall * 0.6, py + pad + wall, inner, inner, 3);
+  // Wall faces under the roof, so a block has height instead of being a slab.
   const alt = noise(gx, gy, seed) > 0.5;
   const top = alt ? PAL.buildingAlt : PAL.building;
-  g.fillGradientStyle(top, top, 0x0b1621, 0x0b1621, 1);
+  g.fillStyle(0x101d28, 1);
+  g.fillRoundedRect(px + pad + wall * 0.5, py + pad + wall * 0.9, inner, inner, 3);
+  // Roof.
+  g.fillGradientStyle(top, top, 0x0d1a25, 0x0d1a25, 1);
   g.fillRoundedRect(px + pad, py + pad, inner, inner, 3);
   // Roof edge.
-  g.fillStyle(PAL.buildingEdge, 0.85);
-  g.fillRect(px + pad + 1, py + pad + 1, inner - 2, Math.max(1.2, tile * 0.07));
+  g.fillStyle(PAL.buildingEdge, 0.9);
+  g.fillRect(px + pad + 1, py + pad + 1, inner - 2, Math.max(1.4, tile * 0.08));
   if (tile < 15) return;
 
   // A handful of lit windows rather than a grid, so it reads at 20px.
