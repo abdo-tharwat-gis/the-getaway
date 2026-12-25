@@ -10,12 +10,12 @@ export const PAL = {
   near: 0x040a11,
   winWarm: 0xf2b64c,
   winCool: 0x6fd6e6,
-  asphalt: 0x111b26,
-  asphaltAlt: 0x16222e,
+  asphalt: 0x080e15,
+  asphaltAlt: 0x0d1620,
   sidewalk: 0x3c4e60,
-  building: 0x21374a,
-  buildingAlt: 0x274053,
-  buildingEdge: 0x466b85,
+  building: 0x2a4356,
+  buildingAlt: 0x335065,
+  buildingEdge: 0x77a7c0,
   shadow: 0x04070c,
   cyan: 0x48d7e8,
   amber: 0xf2b64c,
@@ -30,132 +30,158 @@ const noise = (x, y, seed = 0) => {
 };
 
 function skyline(g, w, horizon, layer, seed) {
-  const silhouette = layer === 0 ? 0x0b1a26 : layer === 1 ? 0x07121b : 0x03080e;
-  const rim = layer === 0 ? 0x1d3d4f : layer === 1 ? 0x2a5468 : 0x3d7085;
-  const minH = 70 + layer * 55;
-  const maxH = 150 + layer * 95;
-  let x = -30;
+  const tones = [
+    { body: 0x1a3044, rim: 0x4f8ba6, minH: 60, maxH: 150, win: 0.46, cols: 9, rows: 11 },
+    { body: 0x122433, rim: 0x63a3bb, minH: 100, maxH: 240, win: 0.58, cols: 10, rows: 12 },
+    { body: 0x0a141d, rim: 0x8ac6d8, minH: 160, maxH: 350, win: 0.66, cols: 11, rows: 13 }
+  ][layer];
+  let x = -40;
   let i = 0;
-  while (x < w + 30) {
-    const width = 30 + Math.floor(noise(i, layer, seed) * 46);
-    const height = minH + Math.floor(noise(i + 7, layer + 3, seed) * (maxH - minH));
+  while (x < w + 40) {
+    const width = 32 + Math.floor(noise(i, layer, seed) * 54);
+    const height = tones.minH + Math.floor(noise(i + 7, layer + 3, seed) * (tones.maxH - tones.minH));
     const top = horizon - height;
-    g.fillStyle(silhouette, 1);
-    g.fillRect(x, top, width, height + 60);
-    // Rim light along the roof, from the city glow.
-    g.fillStyle(rim, layer === 2 ? 0.9 : 0.55);
-    g.fillRect(x, top, width, layer === 2 ? 2 : 1.4);
-    // Antenna / water tank.
-    if (noise(i, 11, seed) > 0.6) {
-      const ax = x + width * (0.3 + noise(i, 13, seed) * 0.4);
-      g.fillStyle(silhouette, 1);
-      g.fillRect(ax, top - 12, 2, 12);
-      g.fillStyle(0xff8a63, 0.5);
-      g.fillCircle(ax + 1, top - 13, 1.2);
+    g.fillStyle(tones.body, 1);
+    g.fillRect(x, top, width, height + 90);
+    // Rim light along the roof, catching the city glow.
+    g.fillStyle(tones.rim, layer === 2 ? 0.95 : 0.6);
+    g.fillRect(x, top, width, layer === 2 ? 2.2 : 1.5);
+    // Roof kit.
+    if (noise(i, 11, seed) > 0.55) {
+      const ax = x + width * (0.25 + noise(i, 13, seed) * 0.5);
+      g.fillStyle(tones.body, 1);
+      g.fillRect(ax, top - 14, 2.4, 14);
+      g.fillStyle(0xff9a6a, 0.55);
+      g.fillCircle(ax + 1.2, top - 15, 1.3);
     }
-    // Window grid.
-    if (layer > 0) {
-      const cols = Math.max(2, Math.floor((width - 6) / 9));
-      const rows = Math.max(2, Math.floor((height - 8) / 11));
-      for (let r = 0; r < rows; r += 1) {
-        for (let c = 0; c < cols; c += 1) {
-          const n = noise(i * 17 + c, r * 5 + layer, seed + 5);
-          if (n < 0.42) continue;
-          const warm = noise(c + 7, r + 2, seed + 1) > 0.32;
-          g.fillStyle(warm ? PAL.winWarm : PAL.winCool, warm ? 0.45 + n * 0.5 : 0.2 + n * 0.3);
-          g.fillRect(x + 4 + c * 9, top + 6 + r * 11, 3.4, 4.6);
-        }
+    // Windows: dense, warm-biased.
+    const cols = Math.max(2, Math.floor((width - 6) / tones.cols));
+    const rows = Math.max(2, Math.floor((height - 8) / tones.rows));
+    for (let r = 0; r < rows; r += 1) {
+      for (let c = 0; c < cols; c += 1) {
+        const n = noise(i * 17 + c, r * 5 + layer, seed + 5);
+        if (n < tones.win) continue;
+        const warm = noise(c + 7, r + 2, seed + 1) > 0.28;
+        g.fillStyle(warm ? PAL.winWarm : PAL.winCool, warm ? 0.5 + n * 0.5 : 0.18 + n * 0.28);
+        g.fillRect(x + 4 + c * tones.cols, top + 6 + r * tones.rows, 3.6, 5);
       }
     }
-    x += width + 2 + Math.floor(noise(i, 17, seed) * 6);
+    x += width + 2 + Math.floor(noise(i, 17, seed) * 5);
     i += 1;
   }
 }
 
 /**
- * Night city backdrop for the menu, lobby and result screens.
+ * Full-bleed night city plate for the menu, lobby and result screens.
  */
-export function nightScene(scene, w, h, { horizon = Math.round(h * 0.58), seed = 7 } = {}) {
+export function nightScene(scene, w, h, { horizon = Math.round(h * 0.62), seed = 7 } = {}) {
   const g = scene.add.graphics();
-  g.fillGradientStyle(PAL.skyTop, PAL.skyTop, PAL.skyMid, PAL.skyMid, 1);
-  g.fillRect(0, 0, w, horizon * 0.7);
-  g.fillGradientStyle(PAL.skyMid, PAL.skyMid, 0x16303f, 0x16303f, 1);
-  g.fillRect(0, horizon * 0.7 - 1, w, horizon * 0.3 + 2);
-
-  // City glow on the horizon, the thing that makes a night skyline read.
-  for (let i = 0; i < 4; i += 1) {
-    g.fillStyle(0x3f8ea1, 0.035 + i * 0.012);
-    g.fillRect(0, horizon - 18 - i * 16, w, 20 + i * 16);
+  // Sky.
+  g.fillGradientStyle(0x02040a, 0x02040a, 0x061320, 0x061320, 1);
+  g.fillRect(0, 0, w, horizon + 2);
+  // Warm city glow on the horizon (gold, like the mockups).
+  for (let i = 0; i < 6; i += 1) {
+    g.fillStyle(0xd08a3a, 0.012 + i * 0.004);
+    g.fillRect(0, horizon - 30 - i * 22, w, 34 + i * 22);
   }
+  g.fillStyle(0xf2b64c, 0.07);
+  g.fillRect(0, horizon - 6, w, 8);
+  g.fillStyle(0xffd08a, 0.05);
+  g.fillRect(0, horizon - 26, w, 24);
 
-  // Moon and its haze.
-  const mx = w * 0.8;
-  const my = horizon * 0.2;
-  for (let i = 5; i >= 1; i -= 1) {
-    g.fillStyle(0x8fd0e0, 0.02);
-    g.fillCircle(mx, my, 12 + i * 10);
-  }
-  g.fillStyle(0xd8eef5, 0.75);
-  g.fillCircle(mx, my, 13);
-  g.fillStyle(0x0a1822, 0.5);
-  g.fillCircle(mx + 5, my - 3, 11);
-
-  // Soft halo behind the title area.
+  // Moon.
+  const mx = w * 0.79;
+  const my = horizon * 0.24;
   for (let i = 6; i >= 1; i -= 1) {
-    g.fillStyle(0x2f7f92, 0.012);
-    g.fillCircle(w * 0.5, h * 0.34, 26 * i);
+    g.fillStyle(0x8fd0e0, 0.016);
+    g.fillCircle(mx, my, 10 + i * 11);
   }
+  g.fillStyle(0xe6f4f8, 0.7);
+  g.fillCircle(mx, my, 12);
+  g.fillStyle(0x08131d, 0.55);
+  g.fillCircle(mx + 4.5, my - 3, 10.5);
 
   // Stars.
-  for (let i = 0; i < 46; i += 1) {
+  for (let i = 0; i < 40; i += 1) {
     const sx = (i * 137.5) % w;
-    const sy = (i * 53.7) % (horizon * 0.6);
-    g.fillStyle(0xdfefff, 0.05 + noise(i, 2, seed) * 0.2);
-    g.fillCircle(sx, sy, 0.8 + noise(i, 5, seed) * 0.7);
+    const sy = (i * 53.7) % (horizon * 0.55);
+    g.fillStyle(0xdfefff, 0.04 + noise(i, 2, seed) * 0.16);
+    g.fillCircle(sx, sy, 0.7 + noise(i, 5, seed) * 0.6);
   }
 
-  skyline(g, w, horizon + 6, 0, seed);
-  skyline(g, w, horizon + 26, 1, seed + 3);
-  skyline(g, w, horizon + 46, 2, seed + 6);
+  skyline(g, w, horizon - 20, 0, seed);
+  skyline(g, w, horizon + 8, 1, seed + 3);
+  skyline(g, w, horizon + 44, 2, seed + 6);
 
-  // Street level: wet asphalt with light dragging down it.
-  g.fillGradientStyle(0x081119, 0x081119, 0x010306, 0x010306, 1);
-  g.fillRect(0, horizon + 44, w, h - horizon - 44);
-  for (let i = 0; i < 16; i += 1) {
+  // Haze between the layers.
+  g.fillStyle(0x2b5b70, 0.06);
+  g.fillRect(0, horizon - 40, w, 46);
+  g.fillStyle(0x2b5b70, 0.05);
+  g.fillRect(0, horizon + 10, w, 40);
+
+  // Street level.
+  g.fillGradientStyle(0x0a141d, 0x0a141d, 0x010204, 0x010204, 1);
+  g.fillRect(0, horizon + 48, w, h - horizon - 48);
+  for (let i = 0; i < 18; i += 1) {
     const rx = ((i * 61) % w) + 6;
-    const rh = 40 + noise(i, 3, seed) * 120;
+    const rh = 50 + noise(i, 3, seed) * 150;
     const warm = i % 3 === 0;
-    g.fillStyle(warm ? PAL.amber : PAL.cyan, 0.05 + noise(i, 8, seed) * 0.09);
-    g.fillRect(rx, horizon + 48, 2 + noise(i, 9, seed) * 3, rh);
+    g.fillStyle(warm ? 0xf2b64c : 0x6fd6e6, 0.05 + noise(i, 8, seed) * 0.09);
+    g.fillRect(rx, horizon + 52, 2 + noise(i, 9, seed) * 3, rh);
   }
-  // Lane paint on the near street.
-  g.fillStyle(0xb9c9d6, 0.09);
-  for (let x = 10; x < w; x += 46) g.fillRect(x, horizon + 96, 26, 2);
+  // Lane paint.
+  g.fillStyle(0xc9d6e0, 0.1);
+  for (let x = 8; x < w; x += 44) g.fillRect(x, horizon + 110, 24, 2);
 
-  // Lamps along the street.
-  for (let i = 0; i < 3; i += 1) {
-    const lx = w * (0.18 + i * 0.31);
-    const ly = horizon + 92;
-    g.fillStyle(0x050a10, 1);
-    g.fillRect(lx, ly - 52, 2.4, 54);
-    g.fillStyle(0xdff2f8, 0.8);
-    g.fillCircle(lx + 1.2, ly - 54, 2.6);
+  // Street furniture: lamps, cones, wet reflections, a parked car.
+  for (let i = 0; i < 4; i += 1) {
+    const lx = w * (0.12 + i * 0.26);
+    const ly = horizon + 96;
+    g.fillStyle(0x02060a, 1);
+    g.fillRect(lx, ly - 62, 2.6, 64);
+    g.fillStyle(0xfff2d0, 0.95);
+    g.fillCircle(lx + 1.3, ly - 64, 3);
     for (let k = 5; k >= 1; k -= 1) {
-      g.fillStyle(0x9fd8e6, 0.018);
-      g.fillCircle(lx + 1.2, ly - 54, 12 * k);
+      g.fillStyle(0xffcf7a, 0.022);
+      g.fillCircle(lx + 1.3, ly - 64, 12 * k);
     }
-    // Cone of light falling to the street.
-    g.fillStyle(0x9fd8e6, 0.03);
-    g.fillTriangle(lx + 1.2, ly - 52, lx - 26, ly + 44, lx + 28, ly + 44);
-    g.fillStyle(0xbfe8f2, 0.05);
-    g.fillEllipse(lx + 1.2, ly + 42, 62, 16);
+    g.fillStyle(0xffd98a, 0.07);
+    g.fillTriangle(lx + 1.3, ly - 60, lx - 34, ly + 58, lx + 36, ly + 58);
+    g.fillStyle(0xffe6b0, 0.1);
+    g.fillEllipse(lx + 1.3, ly + 56, 82, 22);
+    g.fillStyle(0xffd98a, 0.07);
+    g.fillRect(lx - 16, ly + 56, 34, h - ly - 56);
   }
+  // Parked car silhouette with its lights on.
+  const carX = w * 0.62;
+  const carY = horizon + 132;
+  g.fillStyle(0x04080c, 1);
+  g.fillRoundedRect(carX, carY, 74, 26, 7);
+  g.fillRoundedRect(carX + 12, carY - 10, 44, 16, 6);
+  g.fillStyle(0x9fd8e6, 0.25);
+  g.fillRect(carX + 15, carY - 7, 38, 8);
+  g.fillStyle(0xff6b72, 0.5);
+  g.fillRect(carX - 2, carY + 8, 4, 5);
+  g.fillStyle(0xffe6b0, 0.4);
+  g.fillRect(carX + 72, carY + 8, 5, 5);
+  // Wet road sheen.
+  g.fillStyle(0x6fd6e6, 0.035);
+  g.fillRect(0, horizon + 118, w, 2);
 
-  // Fog across the horizon.
-  g.fillStyle(0x2a4b5e, 0.06);
-  g.fillRect(0, horizon + 34, w, 30);
-  g.fillStyle(0x2a4b5e, 0.04);
-  g.fillRect(0, horizon + 60, w, 18);
+  // Foreground roof edge, framing the bottom of the screen.
+  g.fillStyle(0x02050a, 0.96);
+  g.fillRect(0, h - Math.max(18, h * 0.03), w, Math.max(18, h * 0.03));
+  g.fillStyle(0x6a9cb0, 0.55);
+  g.fillRect(0, h - Math.max(18, h * 0.03), w, 1.4);
+
+  // Rain.
+  for (let i = 0; i < 150; i += 1) {
+    const rx = noise(i, 21, seed) * (w + 60) - 30;
+    const ry = noise(i, 22, seed) * h;
+    const len = 7 + noise(i, 23, seed) * 16;
+    g.lineStyle(1, 0xbfe8f2, 0.035 + noise(i, 24, seed) * 0.05);
+    g.lineBetween(rx, ry, rx - len * 0.32, ry + len);
+  }
 
   vignette(g, w, h);
   grain(g, w, h, seed);
@@ -241,7 +267,7 @@ export function drawBoard(scene, m, view) {
         const down = gy < grid.length - 1 && grid[gy + 1][gx] !== 1;
         const left = gx > 0 && grid[gy][gx - 1] !== 1;
         const right = gx < grid[0].length - 1 && grid[gy][gx + 1] !== 1;
-        g.fillStyle(PAL.sidewalk, 0.45);
+        g.fillStyle(PAL.sidewalk, 0.55);
         if (up) g.fillRect(px, py, tile, Math.max(1.5, tile * 0.1));
         if (down) g.fillRect(px, py + tile - Math.max(1.5, tile * 0.1), tile, Math.max(1.5, tile * 0.1));
         if (left) g.fillRect(px, py, Math.max(1.5, tile * 0.1), tile);
@@ -266,7 +292,7 @@ function drawBlock(g, px, py, tile, gx, gy, seed) {
   g.fillGradientStyle(top, top, 0x0b1621, 0x0b1621, 1);
   g.fillRoundedRect(px + pad, py + pad, inner, inner, 3);
   // Roof edge.
-  g.fillStyle(PAL.buildingEdge, 0.55);
+  g.fillStyle(PAL.buildingEdge, 0.85);
   g.fillRect(px + pad + 1, py + pad + 1, inner - 2, Math.max(1.2, tile * 0.07));
   if (tile < 15) return;
 
@@ -453,5 +479,92 @@ export function streetStrip(scene, w, yTop, yBottom, seed = 3) {
     g.fillStyle(i % 3 === 0 ? PAL.amber : PAL.cyan, 0.05);
     g.fillRect(rx, yTop + h * 0.74, 2, h * 0.24);
   }
+  return g;
+}
+
+
+/**
+ * Hero plate: a framed slab of city that the menu title sits on, the way the
+ * reference home screen puts its art behind the wordmark.
+ */
+export function heroPlate(scene, x, y, w, h, seed = 11) {
+  const g = scene.add.graphics();
+  const radius = 16;
+  g.fillStyle(0x000000, 0.45);
+  g.fillRoundedRect(x, y + 6, w, h, radius);
+  g.fillGradientStyle(0x0b1a26, 0x0b1a26, 0x04080d, 0x04080d, 1);
+  g.fillRoundedRect(x, y, w, h, radius);
+
+  const horizon = y + h * 0.74;
+  // Warm city glow.
+  for (let i = 0; i < 5; i += 1) {
+    g.fillStyle(0xd08a3a, 0.02 + i * 0.006);
+    g.fillRect(x + 2, horizon - 18 - i * 14, w - 4, 20 + i * 14);
+  }
+  // Moon.
+  const mx = x + w * 0.78;
+  const my = y + h * 0.24;
+  for (let i = 4; i >= 1; i -= 1) {
+    g.fillStyle(0x8fd0e0, 0.02);
+    g.fillCircle(mx, my, 6 + i * 8);
+  }
+  g.fillStyle(0xe6f4f8, 0.6);
+  g.fillCircle(mx, my, 9);
+  g.fillStyle(0x08131d, 0.5);
+  g.fillCircle(mx + 3.4, my - 2, 8);
+
+  // Buildings inside the plate.
+  let bx = x + 4;
+  let i = 0;
+  while (bx < x + w - 4) {
+    const bw = 22 + Math.floor(noise(i, 3, seed) * 34);
+    const bh = h * (0.22 + noise(i, 4, seed) * 0.5);
+    const top = horizon - bh;
+    const tone = i % 3 === 0 ? 0x0a141d : i % 3 === 1 ? 0x0d1a24 : 0x112230;
+    g.fillStyle(tone, 1);
+    g.fillRect(bx, top, bw, y + h - top - 4);
+    g.fillStyle(0x8ac6d8, 0.5);
+    g.fillRect(bx, top, bw, 1.4);
+    for (let r = 0; r < Math.floor(bh / 12); r += 1) {
+      for (let c = 0; c < Math.floor(bw / 9); c += 1) {
+        const n = noise(i * 13 + c, r * 7, seed + 2);
+        if (n < 0.38) continue;
+        const warm = noise(c + 5, r + 3, seed) > 0.22;
+        g.fillStyle(warm ? PAL.winWarm : PAL.winCool, warm ? 0.7 + n * 0.3 : 0.3 + n * 0.3);
+        g.fillRect(bx + 3 + c * 9, top + 5 + r * 12, 3.6, 5);
+      }
+    }
+    bx += bw + 2 + Math.floor(noise(i, 8, seed) * 4);
+    i += 1;
+  }
+  // Street glow at the base.
+  g.fillStyle(0x0a141d, 1);
+  g.fillRect(x + 2, horizon + 2, w - 4, y + h - horizon - 6);
+  for (let k = 0; k < 12; k += 1) {
+    const rx = x + 8 + noise(k, 9, seed) * (w - 16);
+    g.fillStyle(k % 3 === 0 ? PAL.amber : PAL.cyan, 0.06);
+    g.fillRect(rx, horizon + 4, 2, (y + h - horizon) * 0.7);
+  }
+  // Rain inside the plate.
+  for (let k = 0; k < 70; k += 1) {
+    const rx = x + 4 + noise(k, 31, seed) * (w - 8);
+    const ry = y + 4 + noise(k, 32, seed) * (h - 8);
+    const len = 6 + noise(k, 33, seed) * 12;
+    g.lineStyle(1, 0xbfe8f2, 0.05);
+    g.lineBetween(rx, ry, rx - len * 0.3, ry + len);
+  }
+  // Foreground roof line inside the plate for depth.
+  g.fillStyle(0x02050a, 0.95);
+  g.fillRect(x + 2, y + h - h * 0.14, w - 4, h * 0.14);
+  g.fillStyle(0x6a9cb0, 0.4);
+  g.fillRect(x + 2, y + h - h * 0.14, w - 4, 1.2);
+  // Scrim so the type reads without flattening the art.
+  g.fillStyle(0x03070c, 0.3);
+  g.fillRect(x + 2, y + h * 0.3, w - 4, h * 0.42);
+  // Frame.
+  g.lineStyle(1, 0x3f5261, 0.95);
+  g.strokeRoundedRect(x, y, w, h, radius);
+  g.fillStyle(0xffffff, 0.05);
+  g.fillRoundedRect(x + 4, y + 1.5, w - 8, 1.6, 1);
   return g;
 }

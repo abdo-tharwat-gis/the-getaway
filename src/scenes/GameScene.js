@@ -24,6 +24,15 @@ const COLORS = {
 const SESSION_KEY = 'the-getaway-session-v1';
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
 
+function shade(color, amount) {
+  const c = Math.max(0, Math.min(0xffffff, color));
+  const r = (c >> 16) & 0xff;
+  const g = (c >> 8) & 0xff;
+  const b = c & 0xff;
+  const mix = (v) => Math.round(amount >= 0 ? v + (255 - v) * amount : v * (1 + amount));
+  return (mix(r) << 16) | (mix(g) << 8) | mix(b);
+}
+
 function formatError(code) {
   const messages = {
     ROOM_NOT_FOUND: 'That room code does not exist.',
@@ -401,10 +410,24 @@ export default class GameScene extends Phaser.Scene {
     const fill = options.fill ?? COLORS.panel2;
     const stroke = options.stroke ?? COLORS.line;
     const disabled = Boolean(options.disabled);
+    const radius = options.radius ?? 10;
+    const topFill = options.topFill ?? shade(fill, 0.16);
     const container = this.add.container(x, y);
-    const rect = this.add.rectangle(0, 0, w, h, fill, disabled ? 0.55 : 1)
-      .setStrokeStyle(1, stroke, 1);
-    rect.setOrigin(0.5);
+
+    const g = this.add.graphics();
+    g.fillStyle(0x000000, 0.4);
+    g.fillRoundedRect(-w / 2, -h / 2 + 3, w, h, radius);
+    g.fillGradientStyle(topFill, topFill, fill, fill, disabled ? 0.6 : 1);
+    g.fillRoundedRect(-w / 2, -h / 2, w, h, radius);
+    g.lineStyle(1, stroke, disabled ? 0.4 : 0.95);
+    g.strokeRoundedRect(-w / 2, -h / 2, w, h, radius);
+    g.fillStyle(0xffffff, disabled ? 0.02 : 0.07);
+    g.fillRoundedRect(-w / 2 + 2, -h / 2 + 1.5, w - 4, 1.6, 1);
+    container.add(g);
+
+    const glow = this.add.rectangle(0, 0, w - 2, h - 2, 0xffffff, 0).setOrigin(0.5);
+    container.add(glow);
+
     const txt = this.add.text(0, 0, label, {
       fontFamily: 'Inter, Arial, sans-serif',
       fontSize: `${options.fontSize || 14}px`,
@@ -414,12 +437,14 @@ export default class GameScene extends Phaser.Scene {
       resolution: 2,
       wordWrap: { width: w - 16 }
     }).setOrigin(0.5);
-    container.add([rect, txt]);
+    if (options.letterSpacing) txt.setLetterSpacing(options.letterSpacing);
+    container.add(txt);
+
     container.setSize(w, h);
     if (!disabled) {
       container.setInteractive(new Phaser.Geom.Rectangle(-w / 2, -h / 2, w, h), Phaser.Geom.Rectangle.Contains);
-      container.on('pointerover', () => rect.setFillStyle(options.hoverFill ?? 0x1d3147));
-      container.on('pointerout', () => rect.setFillStyle(fill));
+      container.on('pointerover', () => glow.setFillStyle(0xffffff, 0.05));
+      container.on('pointerout', () => glow.setFillStyle(0xffffff, 0));
       container.on('pointerdown', callback);
     }
     return container;
@@ -427,21 +452,26 @@ export default class GameScene extends Phaser.Scene {
 
   addPanel(x, y, w, h, fill = COLORS.panel) {
     const g = this.add.graphics();
-    g.fillStyle(0x02050a, 0.55);
-    g.fillRoundedRect(x - w / 2 + 2, y - h / 2 + 4, w, h, 10);
-    g.fillGradientStyle(fill, fill, 0x081220, 0x081220, 0.98);
-    g.fillRoundedRect(x - w / 2, y - h / 2, w, h, 10);
-    g.lineStyle(1, 0x2b4a5e, 0.9);
-    g.strokeRoundedRect(x - w / 2, y - h / 2, w, h, 10);
-    g.fillStyle(0xffffff, 0.05);
-    g.fillRect(x - w / 2 + 8, y - h / 2 + 1, w - 16, 1);
+    // Soft shadow.
+    g.fillStyle(0x000000, 0.28);
+    g.fillRoundedRect(x - w / 2, y - h / 2 + 6, w, h, 14);
+    g.fillStyle(0x000000, 0.22);
+    g.fillRoundedRect(x - w / 2 + 2, y - h / 2 + 10, w - 4, h, 14);
+    // Surface.
+    g.fillGradientStyle(shade(fill, 0.1), shade(fill, 0.1), shade(fill, -0.35), shade(fill, -0.35), 1);
+    g.fillRoundedRect(x - w / 2, y - h / 2, w, h, 14);
+    // Edge and top highlight.
+    g.lineStyle(1, 0x38414d, 0.95);
+    g.strokeRoundedRect(x - w / 2, y - h / 2, w, h, 14);
+    g.fillStyle(0xffffff, 0.06);
+    g.fillRoundedRect(x - w / 2 + 3, y - h / 2 + 1.5, w - 6, 1.6, 1);
     return g;
   }
 
   drawBackdrop() {
     const w = this.scale.width;
     const h = this.scale.height;
-    art.nightScene(this, w, h, { horizon: Math.round(h * (this.mode === 'playing' ? 0.46 : 0.8)), seed: 7 });
+    art.nightScene(this, w, h, { horizon: Math.round(h * (this.mode === 'playing' ? 0.46 : 0.66)), seed: 7 });
     this.addLabel(18, h - 20, 'THE GETAWAY  /  NETWORK BUILD 1.0', 10, '#53677e', 'left');
   }
 
@@ -476,42 +506,67 @@ export default class GameScene extends Phaser.Scene {
 
   renderMenu(w, h) {
     const centerY = h * 0.43;
-    this.addLabel(w / 2, centerY - 150, 'A TWO-PLAYER CITY PURSUIT', 11, COLORS.cyanText, 'center', 'bold');
-    this.addLabel(w / 2, centerY - 96, 'THE GETAWAY', clamp(w * 0.075, 34, 64), COLORS.text, 'center', 'bold');
-    this.addButton(w - 72, 28, 128, 32, 'HOW TO PLAY', () => { this.mode = 'howTo'; this.render(); }, { fill: 0x142236, stroke: 0x35506c, fontSize: 10 });
-    this.addLabel(w / 2, centerY - 44, 'OUTTHINK THE PURSUIT.', clamp(w * 0.022, 12, 17), '#a9bacb', 'center', 'bold');
-    this.addLabel(w / 2, centerY - 4, 'One runner. One hunter. One city that never gives you the same chase twice.', 12, COLORS.muted);
-
     const bw = Math.min(330, w - 44);
-    this.addButton(w / 2, centerY + 60, bw, 52, 'CREATE PRIVATE ROOM', () => this.createRoom(), { fill: 0x123b4a, stroke: COLORS.cyan, textColor: '#9cf3f7', fontSize: 15 });
-    this.addButton(w / 2, centerY + 120, bw, 52, 'PLAY THE COMPUTER', () => this.startSolo(), { fill: 0x2c2113, stroke: COLORS.amber, textColor: '#ffd79a', fontSize: 15 });
 
+    // Hero plate with the wordmark on it.
+    const heroTop = 64;
+    const heroH = centerY - 120;
+    art.heroPlate(this, 16, heroTop, w - 32, heroH, 11);
+    const kicker = this.addLabel(w / 2, heroTop + heroH * 0.34, 'A TWO-PLAYER CITY PURSUIT', 9, '#e8c07a', 'center', 'bold');
+    kicker.setLetterSpacing(2.6);
+    this.addLabel(w / 2, heroTop + heroH * 0.58, 'THE GETAWAY', clamp(w * 0.085, 34, 62), COLORS.text, 'center', 'bold');
+    const rule = this.add.graphics();
+    rule.fillStyle(0xf2b64c, 0.9);
+    rule.fillRect(w / 2 - 26, heroTop + heroH * 0.76, 52, 2);
+    this.addButton(w - 72, 28, 128, 32, 'HOW TO PLAY', () => { this.mode = 'howTo'; this.render(); }, { fill: 0x14161a, stroke: 0x3a3f46, fontSize: 10, radius: 8 });
+    this.addLabel(w / 2, centerY - 64, 'OUTTHINK THE PURSUIT.', clamp(w * 0.022, 12, 16), '#c8b28c', 'center', 'bold');
+    this.addLabel(w / 2, centerY - 34, 'One runner. One hunter. One city that never gives you the same chase twice.', 11, '#8f9aa6');
+
+    // Primary action.
+    this.addButton(w / 2, centerY + 36, bw, 50, 'CREATE PRIVATE ROOM', () => this.createRoom(), {
+      fill: 0xf2b64c, topFill: 0xffd27a, stroke: 0xffe0a3, textColor: '#1a1206', fontSize: 15, radius: 12
+    });
+
+    // Computer block: its own surface, with the difficulty row inside it.
+    const blockTop = centerY + 68;
+    const blockH = 104;
+    this.addPanel(w / 2, blockTop + blockH / 2, bw, blockH, 0x14161a);
+    const accent = this.add.graphics();
+    accent.fillStyle(0xf2b64c, 0.9);
+    accent.fillRoundedRect(w / 2 - bw / 2 + 10, blockTop + 8, 2, 18, 1);
+    this.addLabel(w / 2 - bw / 2 + 20, blockTop + 17, 'SINGLE PLAYER', 9, '#e8c07a', 'left', 'bold').setLetterSpacing(1.8);
+    this.addButton(w / 2, blockTop + 48, bw - 24, 40, 'PLAY THE COMPUTER', () => this.startSolo(), {
+      fill: 0x1c1a14, topFill: 0x272218, stroke: 0xf2b64c, textColor: '#ffd79a', fontSize: 14, radius: 9
+    });
     const chipGap = 8;
-    const chipW = (bw - chipGap * 2) / 3;
+    const chipW = (bw - 24 - chipGap * 2) / 3;
     ['easy', 'normal', 'hard'].forEach((level, index) => {
-      const cx = w / 2 - bw / 2 + chipW / 2 + index * (chipW + chipGap);
+      const cx = w / 2 - (bw - 24) / 2 + chipW / 2 + index * (chipW + chipGap);
       const selected = this.difficulty === level;
-      this.addButton(cx, centerY + 164, chipW, 26, level.toUpperCase(), () => {
+      this.addButton(cx, blockTop + 82, chipW, 24, level.toUpperCase(), () => {
         this.difficulty = level;
         this.render();
       }, {
-        fill: selected ? 0x3a2a12 : 0x0f1722,
-        stroke: selected ? COLORS.amber : 0x2a3b50,
-        textColor: selected ? '#ffd79a' : '#7d90a4',
+        fill: selected ? 0xf2b64c : 0x101215,
+        topFill: selected ? 0xffd27a : 0x171a1f,
+        stroke: selected ? 0xffe0a3 : 0x2f343b,
+        textColor: selected ? '#1a1206' : '#8f9aa6',
         fontSize: 9,
+        radius: 7,
         bold: selected
       });
     });
 
-    this.addButton(w / 2, centerY + 212, bw, 44, 'JOIN WITH ROOM CODE', () => { this.joinCode = ''; this.mode = 'joining'; this.statusMessage = ''; this.render(); }, { fill: 0x142236, fontSize: 13 });
-    this.addButton(w / 2, centerY + 262, bw, 34, `CALLSIGN  ·  ${this.name}`, () => { this.inputMode = 'name'; this.name = ''; this.render(); }, { fill: 0x0e1724, stroke: 0x2a3b50, textColor: COLORS.muted, fontSize: 11, bold: false });
+    // Secondary actions.
+    this.addButton(w / 2, centerY + 198, bw, 42, 'JOIN WITH ROOM CODE', () => { this.joinCode = ''; this.mode = 'joining'; this.statusMessage = ''; this.render(); }, { fill: 0x14161a, topFill: 0x1b1e23, stroke: 0x3a3f46, fontSize: 13, radius: 10 });
+    this.addButton(w / 2, centerY + 244, bw, 32, `CALLSIGN  ·  ${this.name}`, () => { this.inputMode = 'name'; this.name = ''; this.render(); }, { fill: 0x0e1013, topFill: 0x141619, stroke: 0x2c3036, textColor: '#7d8794', fontSize: 10, bold: false, radius: 8 });
     if (this.inputMode === 'name') {
-      this.addLabel(w / 2, centerY + 306, 'TYPE YOUR CALLSIGN, THEN PRESS ENTER', 10, COLORS.cyanText);
-      this.addPanel(w / 2, centerY + 340, Math.min(300, w - 60), 44, 0x122132);
-      this.addLabel(w / 2, centerY + 340, '', 16, COLORS.text);
+      this.addLabel(w / 2, centerY + 288, 'TYPE YOUR CALLSIGN, THEN PRESS ENTER', 9, '#e8c07a');
+      this.addPanel(w / 2, centerY + 322, Math.min(300, w - 60), 44, 0x14161a);
     }
-    if (this.statusMessage) this.addLabel(w / 2, h - 68, this.statusMessage, 12, COLORS.amberText);
-    this.addLabel(w / 2, h - 44, 'SOLO VS THE CITY  ·  OR A PRIVATE MATCH FOR TWO', 10, '#687d91');
+    if (this.statusMessage) this.addLabel(w / 2, h - 58, this.statusMessage, 11, COLORS.amberText);
+    const foot = this.addLabel(w / 2, h - 40, 'SOLO VS THE CITY  ·  OR A PRIVATE MATCH FOR TWO', 9, '#6c7683');
+    foot.setLetterSpacing(1.2);
   }
 
   renderHowTo(w, h) {
@@ -768,7 +823,7 @@ export default class GameScene extends Phaser.Scene {
         this.statusMessage = ability.id === 'scan' ? 'Move to a tile. The scan searches a radius of 4 around your final position.' : 'Choose a reachable street tile to plot your route.';
         this.render();
       }, {
-        fill: selected ? (isRunner ? 0x10404a : 0x48351d) : 0x101c2b,
+        fill: selected ? (isRunner ? 0x10404a : 0x48351d) : 0x1a2836,
         stroke: selected ? (isRunner ? COLORS.cyan : COLORS.amber) : COLORS.line,
         textColor: disabled ? '#66788c' : (selected ? '#ffffff' : '#b8c7d8'),
         disabled,
