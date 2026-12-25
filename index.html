@@ -7,8 +7,16 @@
     <meta name="description" content="The Getaway — outthink the pursuit in a tactical 1v1 city chase." />
     <title>THE GETAWAY — Tactical Pursuit</title>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <style>
+      html,body{margin:0;height:100%;background:#04070d;overflow:hidden;-webkit-tap-highlight-color:transparent}
+      #boot{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:14px;background:radial-gradient(120% 80% at 50% 0%,#0b1a2a 0%,#04070d 60%);color:#e8eef6;font:700 26px/1.2 Inter,Arial,sans-serif;letter-spacing:.14em;transition:opacity .25s ease}
+      #boot small{font:600 10px/1 Inter,Arial,sans-serif;letter-spacing:.3em;color:#e8c07a;opacity:.85}
+      #boot i{display:block;width:46px;height:2px;background:#f2b64c;opacity:.9}
+      #boot.gone{opacity:0;pointer-events:none}
+    </style>
   </head>
   <body>
+    <div id="boot"><small>A CITY PURSUIT</small>THE GETAWAY<i></i></div>
     <div id="game-root" aria-label="The Getaway game"></div>
     <div id="text-overlay" hidden><input id="text-overlay-input" type="text" maxlength="6" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" aria-label="Room code or callsign" /></div>
     <script type="module" src="/src/main.js"></script>

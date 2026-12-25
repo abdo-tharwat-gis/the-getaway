@@ -29,4 +29,17 @@ const game = new Phaser.Game({
 // Debug handle for automated play-testing and support.
 window.__getawayGame = game;
 
+const dropSplash = () => {
+  const boot = document.getElementById('boot');
+  if (!boot) return;
+  boot.classList.add('gone');
+  setTimeout(() => boot.remove(), 320);
+};
+game.events.once('ready', () => {
+  const scene = game.scene.getScene('GameScene');
+  if (scene?.events) scene.events.once('postupdate', dropSplash);
+  setTimeout(dropSplash, 1200);
+});
+setTimeout(dropSplash, 4000);
+
 window.addEventListener('beforeunload', () => game.destroy(true));

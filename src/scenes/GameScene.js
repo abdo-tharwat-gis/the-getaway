@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { io } from 'socket.io-client';
+import { io } from '../net.js';
 import * as art from './art.js';
 
 const COLORS = {
@@ -74,7 +74,7 @@ export default class GameScene extends Phaser.Scene {
 
   create() {
     this.cameras.main.setBackgroundColor(COLORS.bg);
-    this.socket = io(this.getServerUrl(), { reconnection: true, reconnectionAttempts: Infinity, timeout: 10000 });
+    this.socket = io(this.getServerUrl());
     this.socket.on('connect', () => this.handleConnected());
     this.socket.on('connect_error', () => {
       if (!this.room) {
@@ -443,9 +443,19 @@ export default class GameScene extends Phaser.Scene {
     container.setSize(w, h);
     if (!disabled) {
       container.setInteractive(new Phaser.Geom.Rectangle(-w / 2, -h / 2, w, h), Phaser.Geom.Rectangle.Contains);
+      const rest = () => {
+        glow.setFillStyle(0xffffff, 0);
+        container.setScale(1);
+      };
       container.on('pointerover', () => glow.setFillStyle(0xffffff, 0.05));
-      container.on('pointerout', () => glow.setFillStyle(0xffffff, 0));
-      container.on('pointerdown', callback);
+      container.on('pointerout', rest);
+      container.on('pointerup', rest);
+      container.on('pointerdown', () => {
+        // Press state in the same frame the finger lands, before anything else runs.
+        glow.setFillStyle(0xffffff, 0.16);
+        container.setScale(0.985);
+        callback();
+      });
     }
     return container;
   }
