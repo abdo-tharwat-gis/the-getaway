@@ -7,6 +7,7 @@ import { Server } from 'socket.io';
 import {
   createMatch, startRoundForMatch, validatePlan, resolveTurn, getPlayerView
 } from './game.js';
+import { chooseBotPlan } from './bot.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
@@ -67,14 +68,14 @@ function safeLobby(room) {
 
 function emitRoom(room, event, payload) {
   for (const player of room.players) {
-    if (player?.socketId) io.to(player.socketId).emit(event, payload);
+    if (player?.socketId && !player.isBot) io.to(player.socketId).emit(event, payload);
   }
 }
 
 function emitPlayerViews(room) {
   if (!room.match?.round) return;
   room.players.forEach((player, index) => {
-    if (!player?.socketId) return;
+    if (!player?.socketId || player.isBot) return;
     const view = getPlayerView(room.match.round, index, room.match.scores);
     io.to(player.socketId).emit('game:view', view);
   });
@@ -90,7 +91,7 @@ function beginMatch(room) {
   room.roundEndPrepared = false;
   startRoundForMatch(room.match, 0);
   room.phase = 'playing';
-  room.players.forEach((player) => { if (player) player.ready = false; });
+  room.players.forEach((player) => { if (player) player.ready = Boolean(player.isBot); });
   emitRoom(room, 'match:started', { code: room.code });
   emitPlayerViews(room);
 }
@@ -98,7 +99,7 @@ function beginMatch(room) {
 function beginSecondRound(room) {
   startRoundForMatch(room.match, 1);
   room.phase = 'playing';
-  room.players.forEach((player) => { if (player) player.ready = false; });
+  room.players.forEach((player) => { if (player) player.ready = Boolean(player.isBot); });
   emitRoom(room, 'round:started', { roundNumber: 2 });
   emitPlayerViews(room);
 }
@@ -115,7 +116,7 @@ function endMatch(room) {
 }
 
 function onBothReady(room) {
-  if (room.players.some((player) => !player?.socketId || !player.ready)) return;
+  if (room.players.some((player) => !player?.isBot && (!player?.socketId || !player.ready))) return;
   if (room.phase === 'lobby') beginMatch(room);
   else if (room.phase === 'round-end') beginSecondRound(room);
 }
@@ -130,6 +131,32 @@ function leaveSocket(socket) {
 }
 
 io.on('connection', (socket) => {
+  socket.on('room:solo', (payload = {}, ack = () => {}) => {
+    const name = cleanName(payload.name);
+    const difficulty = ['easy', 'normal', 'hard'].includes(payload.difficulty) ? payload.difficulty : 'normal';
+    const code = makeCode();
+    const token = randomToken();
+    const room = {
+      code,
+      createdAt: Date.now(),
+      phase: 'lobby',
+      players: [
+        { name, token, socketId: socket.id, ready: false, disconnectedAt: null },
+        { name: 'THE CITY', token: randomToken(), socketId: null, ready: true, disconnectedAt: null, isBot: true }
+      ],
+      match: null,
+      roundEndPrepared: false,
+      solo: true,
+      difficulty
+    };
+    rooms.set(code, room);
+    socket.data.roomCode = code;
+    socket.data.playerToken = token;
+    socket.join(code);
+    ack({ ok: true, code, token, playerIndex: 0, name, solo: true, difficulty });
+    beginMatch(room);
+  });
+
   socket.on('room:create', (payload = {}, ack = () => {}) => {
     const name = cleanName(payload.name);
     const code = makeCode();
@@ -205,6 +232,7 @@ io.on('connection', (socket) => {
     const { room, player } = info;
     if (!['lobby', 'round-end'].includes(room.phase)) return ack({ ok: false, error: 'NOT_WAITING' });
     player.ready = true;
+    for (const other of room.players) if (other?.isBot) other.ready = true;
     ack({ ok: true });
     emitLobby(room);
     onBothReady(room);
@@ -220,6 +248,15 @@ io.on('connection', (socket) => {
     room.match.round.pending[index] = checked.plan;
     ack({ ok: true });
     emitPlayerViews(room);
+    const botIndex = room.players.findIndex((player) => player?.isBot);
+    if (botIndex >= 0 && !room.match.round.pending[botIndex]) {
+      const botPlan = chooseBotPlan(room.match.round, botIndex, room.difficulty || 'normal');
+      const botChecked = validatePlan(room.match.round, botIndex, botPlan);
+      room.match.round.pending[botIndex] = botChecked.ok
+        ? botChecked.plan
+        : { ability: botIndex === room.match.round.runnerIndex ? 'move' : 'patrol', path: [] };
+      emitPlayerViews(room);
+    }
     if (room.match.round.pending.every(Boolean)) {
       const result = resolveTurn(room.match.round, room.match.round.pending);
       if (!result.ok) {
@@ -244,14 +281,19 @@ io.on('connection', (socket) => {
     const { room, player } = info;
     if (room.phase !== 'match-end') return ack({ ok: false, error: 'MATCH_NOT_FINISHED' });
     player.ready = true;
+    for (const other of room.players) if (other?.isBot) other.ready = true;
     ack({ ok: true });
     emitLobby(room);
     if (room.players.every((p) => p?.socketId && p.ready)) {
-      room.phase = 'lobby';
       room.match = null;
-      room.players.forEach((p) => { p.ready = false; });
-      emitRoom(room, 'room:rematch-ready', {});
-      emitLobby(room);
+      if (room.solo) {
+        beginMatch(room);
+      } else {
+        room.phase = 'lobby';
+        room.players.forEach((p) => { p.ready = false; });
+        emitRoom(room, 'room:rematch-ready', {});
+        emitLobby(room);
+      }
     }
   });
 
@@ -274,7 +316,8 @@ io.on('connection', (socket) => {
 setInterval(() => {
   const now = Date.now();
   for (const [code, room] of rooms) {
-    if (now - room.createdAt > 6 * 60 * 60 * 1000 || room.players.every((player) => !player?.socketId && now - (player?.disconnectedAt || room.createdAt) > 30 * 60 * 1000)) {
+    const humans = room.players.filter((player) => player && !player.isBot);
+    if (now - room.createdAt > 6 * 60 * 60 * 1000 || humans.every((player) => !player.socketId && now - (player.disconnectedAt || room.createdAt) > 30 * 60 * 1000)) {
       rooms.delete(code);
     }
   }

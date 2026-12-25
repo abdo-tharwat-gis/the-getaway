@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { io } from 'socket.io-client';
+import * as art from './art.js';
 
 const COLORS = {
   bg: 0x080d16,
@@ -58,6 +59,8 @@ export default class GameScene extends Phaser.Scene {
     this.shareUrl = '';
     this.textOverlay = null;
     this.textField = null;
+    this.difficulty = 'normal';
+    this.tokenPositions = { runner: null, hunter: null };
   }
 
   create() {
@@ -115,6 +118,19 @@ export default class GameScene extends Phaser.Scene {
         if (previousTurn !== undefined && view.turn !== previousTurn) this.statusMessage = '';
       }
       this.render();
+      const turnChanged = previousTurn !== undefined && view.turn !== previousTurn;
+      if (turnChanged && view.scanReveal && this.lastBoardLayout && view.hunter) {
+        const m = this.lastBoardLayout;
+        art.pulse(this, m.x + view.hunter.x * m.tile + m.tile / 2, m.y + view.hunter.y * m.tile + m.tile / 2, COLORS.cyan, m.tile * 5.5);
+      }
+      if (view.phase === 'round-end' && view.outcome) {
+        if (view.outcome.reason === 'captured') {
+          this.cameras.main.shake(220, 0.006);
+          art.flash(this, this.scale.width, this.scale.height, COLORS.red, 0.22);
+        } else if (view.outcome.reason === 'escaped') {
+          art.flash(this, this.scale.width, this.scale.height, COLORS.green, 0.16);
+        }
+      }
     });
     this.socket.on('match:ended', (result) => {
       this.matchResult = result;
@@ -246,6 +262,30 @@ export default class GameScene extends Phaser.Scene {
       this.shareUrl = `${window.location.origin}${window.location.pathname}?room=${result.code}`;
       this.mode = 'lobby';
       this.statusMessage = 'Room created. Send the invite link to your opponent.';
+      this.render();
+    });
+  }
+
+  startSolo() {
+    if (!this.socket?.connected) {
+      this.statusMessage = 'Still connecting to the game server…';
+      this.render();
+      return;
+    }
+    this.socket.emit('room:solo', { name: this.name, difficulty: this.difficulty }, (result) => {
+      if (!result?.ok) return this.showError(formatError(result?.error));
+      this.playerIndex = result.playerIndex;
+      this.saveSession({ code: result.code, token: result.token, name: this.name, playerIndex: result.playerIndex });
+      this.room = {
+        code: result.code,
+        phase: 'playing',
+        players: [
+          { index: 0, name: this.name, online: true, ready: false },
+          { index: 1, name: 'THE CITY', online: true, ready: false }
+        ]
+      };
+      this.mode = 'playing';
+      this.statusMessage = '';
       this.render();
     });
   }
@@ -386,20 +426,22 @@ export default class GameScene extends Phaser.Scene {
   }
 
   addPanel(x, y, w, h, fill = COLORS.panel) {
-    const panel = this.add.rectangle(x, y, w, h, fill, 0.98).setStrokeStyle(1, COLORS.line, 1);
-    panel.setOrigin(0.5);
-    return panel;
+    const g = this.add.graphics();
+    g.fillStyle(0x02050a, 0.55);
+    g.fillRoundedRect(x - w / 2 + 2, y - h / 2 + 4, w, h, 10);
+    g.fillGradientStyle(fill, fill, 0x081220, 0x081220, 0.98);
+    g.fillRoundedRect(x - w / 2, y - h / 2, w, h, 10);
+    g.lineStyle(1, 0x2b4a5e, 0.9);
+    g.strokeRoundedRect(x - w / 2, y - h / 2, w, h, 10);
+    g.fillStyle(0xffffff, 0.05);
+    g.fillRect(x - w / 2 + 8, y - h / 2 + 1, w - 16, 1);
+    return g;
   }
 
   drawBackdrop() {
     const w = this.scale.width;
     const h = this.scale.height;
-    const g = this.add.graphics();
-    g.fillStyle(COLORS.bg, 1).fillRect(0, 0, w, h);
-    g.lineStyle(1, 0x142133, 0.62);
-    for (let x = -h; x < w + h; x += 72) g.lineBetween(x, 0, x - h * 0.36, h);
-    g.fillStyle(0x0e1b2a, 0.35).fillCircle(w * 0.82, h * 0.18, Math.min(w, h) * 0.34);
-    g.fillStyle(0x0a2630, 0.23).fillCircle(w * 0.12, h * 0.82, Math.min(w, h) * 0.31);
+    art.nightScene(this, w, h, { horizon: Math.round(h * (this.mode === 'playing' ? 0.46 : 0.8)), seed: 7 });
     this.addLabel(18, h - 20, 'THE GETAWAY  /  NETWORK BUILD 1.0', 10, '#53677e', 'left');
   }
 
@@ -434,22 +476,42 @@ export default class GameScene extends Phaser.Scene {
 
   renderMenu(w, h) {
     const centerY = h * 0.43;
-    this.addLabel(w / 2, centerY - 144, 'A TWO-PLAYER CITY PURSUIT', 11, COLORS.cyanText, 'center', 'bold');
-    this.addLabel(w / 2, centerY - 90, 'THE GETAWAY', clamp(w * 0.075, 34, 64), COLORS.text, 'center', 'bold');
+    this.addLabel(w / 2, centerY - 150, 'A TWO-PLAYER CITY PURSUIT', 11, COLORS.cyanText, 'center', 'bold');
+    this.addLabel(w / 2, centerY - 96, 'THE GETAWAY', clamp(w * 0.075, 34, 64), COLORS.text, 'center', 'bold');
     this.addButton(w - 72, 28, 128, 32, 'HOW TO PLAY', () => { this.mode = 'howTo'; this.render(); }, { fill: 0x142236, stroke: 0x35506c, fontSize: 10 });
-    this.addLabel(w / 2, centerY - 40, 'OUTTHINK THE PURSUIT.', clamp(w * 0.022, 12, 17), '#a9bacb', 'center', 'bold');
-    this.addLabel(w / 2, centerY + 5, 'One runner. One hunter. One city that never gives you the same chase twice.', 13, COLORS.muted);
+    this.addLabel(w / 2, centerY - 44, 'OUTTHINK THE PURSUIT.', clamp(w * 0.022, 12, 17), '#a9bacb', 'center', 'bold');
+    this.addLabel(w / 2, centerY - 4, 'One runner. One hunter. One city that never gives you the same chase twice.', 12, COLORS.muted);
+
     const bw = Math.min(330, w - 44);
-    this.addButton(w / 2, centerY + 94, bw, 56, 'CREATE PRIVATE ROOM', () => this.createRoom(), { fill: 0x123b4a, stroke: COLORS.cyan, textColor: '#9cf3f7', fontSize: 15 });
-    this.addButton(w / 2, centerY + 160, bw, 50, 'JOIN WITH ROOM CODE', () => { this.joinCode = ''; this.mode = 'joining'; this.statusMessage = ''; this.render(); }, { fill: 0x142236, fontSize: 14 });
-    this.addButton(w / 2, centerY + 221, bw, 38, `CALLSIGN  ·  ${this.name}`, () => { this.inputMode = 'name'; this.name = ''; this.render(); }, { fill: 0x0e1724, stroke: 0x2a3b50, textColor: COLORS.muted, fontSize: 12, bold: false });
+    this.addButton(w / 2, centerY + 60, bw, 52, 'CREATE PRIVATE ROOM', () => this.createRoom(), { fill: 0x123b4a, stroke: COLORS.cyan, textColor: '#9cf3f7', fontSize: 15 });
+    this.addButton(w / 2, centerY + 120, bw, 52, 'PLAY THE COMPUTER', () => this.startSolo(), { fill: 0x2c2113, stroke: COLORS.amber, textColor: '#ffd79a', fontSize: 15 });
+
+    const chipGap = 8;
+    const chipW = (bw - chipGap * 2) / 3;
+    ['easy', 'normal', 'hard'].forEach((level, index) => {
+      const cx = w / 2 - bw / 2 + chipW / 2 + index * (chipW + chipGap);
+      const selected = this.difficulty === level;
+      this.addButton(cx, centerY + 164, chipW, 26, level.toUpperCase(), () => {
+        this.difficulty = level;
+        this.render();
+      }, {
+        fill: selected ? 0x3a2a12 : 0x0f1722,
+        stroke: selected ? COLORS.amber : 0x2a3b50,
+        textColor: selected ? '#ffd79a' : '#7d90a4',
+        fontSize: 9,
+        bold: selected
+      });
+    });
+
+    this.addButton(w / 2, centerY + 212, bw, 44, 'JOIN WITH ROOM CODE', () => { this.joinCode = ''; this.mode = 'joining'; this.statusMessage = ''; this.render(); }, { fill: 0x142236, fontSize: 13 });
+    this.addButton(w / 2, centerY + 262, bw, 34, `CALLSIGN  ·  ${this.name}`, () => { this.inputMode = 'name'; this.name = ''; this.render(); }, { fill: 0x0e1724, stroke: 0x2a3b50, textColor: COLORS.muted, fontSize: 11, bold: false });
     if (this.inputMode === 'name') {
-      this.addLabel(w / 2, centerY + 270, 'TYPE YOUR CALLSIGN, THEN PRESS ENTER', 10, COLORS.cyanText);
-      this.addPanel(w / 2, centerY + 304, Math.min(300, w - 60), 44, 0x122132);
-      this.addLabel(w / 2, centerY + 304, '', 16, COLORS.text);
+      this.addLabel(w / 2, centerY + 306, 'TYPE YOUR CALLSIGN, THEN PRESS ENTER', 10, COLORS.cyanText);
+      this.addPanel(w / 2, centerY + 340, Math.min(300, w - 60), 44, 0x122132);
+      this.addLabel(w / 2, centerY + 340, '', 16, COLORS.text);
     }
     if (this.statusMessage) this.addLabel(w / 2, h - 68, this.statusMessage, 12, COLORS.amberText);
-    this.addLabel(w / 2, h - 44, 'PRIVATE MATCH  ·  2 PLAYERS  ·  NO AI OPPONENT', 10, '#687d91');
+    this.addLabel(w / 2, h - 44, 'SOLO VS THE CITY  ·  OR A PRIVATE MATCH FOR TWO', 10, '#687d91');
   }
 
   renderHowTo(w, h) {
@@ -559,6 +621,7 @@ export default class GameScene extends Phaser.Scene {
     const m = this.getBoardMetrics(w, h);
     this.lastBoardLayout = m;
     this.drawCity(m, v);
+    art.streetStrip(this, w, m.y + m.boardH + 12, h - 132 - 24, v.city.seed || 3);
     this.drawBoardMarkers(m, v);
     this.drawRoute(m, v);
 
@@ -580,79 +643,76 @@ export default class GameScene extends Phaser.Scene {
   }
 
   drawCity(m, view) {
-    const { tile, x, y, boardW, boardH } = m;
-    const g = this.add.graphics();
-    g.fillStyle(0x0a111c, 1).fillRoundedRect(x - 7, y - 7, boardW + 14, boardH + 14, 8);
-    g.lineStyle(1, 0x2a3d52, 0.95).strokeRoundedRect(x - 7, y - 7, boardW + 14, boardH + 14, 8);
-    for (let gy = 0; gy < view.city.height; gy += 1) {
-      for (let gx = 0; gx < view.city.width; gx += 1) {
-        const px = x + gx * tile;
-        const py = y + gy * tile;
-        if (view.city.grid[gy][gx] === 1) {
-          const main = gx % 4 === 0 || gy % 4 === 0;
-          g.fillStyle(main ? COLORS.road : COLORS.road2, 1).fillRect(px, py, tile, tile);
-          g.lineStyle(1, 0x26394d, 0.45).strokeRect(px, py, tile, tile);
-          if (main && gx % 4 === 0 && gy % 4 === 0) {
-            g.fillStyle(0x476078, 0.5).fillCircle(px + tile / 2, py + tile / 2, 1.8);
-          } else if (main && gy % 4 === 0 && gx % 4 !== 0 && gx % 2 === 0) {
-            g.fillStyle(0x65758a, 0.24).fillRect(px + tile * 0.42, py + tile * 0.47, tile * 0.16, tile * 0.06);
-          } else if (main && gx % 4 === 0 && gy % 4 !== 0 && gy % 2 === 0) {
-            g.fillStyle(0x65758a, 0.22).fillRect(px + tile * 0.47, py + tile * 0.42, tile * 0.06, tile * 0.16);
-          }
-        } else {
-          const tone = ((gx * 13 + gy * 7 + view.city.seed) % 5 < 2) ? COLORS.building : COLORS.building2;
-          g.fillStyle(0x0b111a, 0.92).fillRect(px + 1, py + 2, tile - 1, tile - 1);
-          g.fillStyle(tone, 1).fillRoundedRect(px + 2, py + 2, tile - 4, tile - 5, 2);
-          g.fillStyle(0x71859c, 0.12).fillRect(px + 4, py + 4, Math.max(2, tile - 8), 2);
-          if (tile > 22) {
-            g.fillStyle(0x0c1724, 0.75).fillRect(px + tile * 0.25, py + tile * 0.43, tile * 0.15, tile * 0.15);
-            g.fillStyle(0x0c1724, 0.75).fillRect(px + tile * 0.6, py + tile * 0.43, tile * 0.15, tile * 0.15);
-          }
-        }
-      }
-    }
-    // Non-blocking landmark accents.
-    for (const p of [{ x: 8, y: 4 }, { x: 8, y: 8 }, { x: 4, y: 0 }, { x: 12, y: 12 }]) {
-      const px = x + p.x * tile + tile / 2;
-      const py = y + p.y * tile + tile / 2;
-      g.lineStyle(1, 0x4c7187, 0.22).strokeCircle(px, py, tile * 0.23);
-    }
+    art.drawBoard(this, m, view);
   }
 
   drawBoardMarkers(m, v) {
     const { tile, x, y } = m;
     const center = (p) => ({ x: x + p.x * tile + tile / 2, y: y + p.y * tile + tile / 2 });
     const g = this.add.graphics();
-    const exit = center(v.exit);
-    g.fillStyle(0x163b31, 0.95).fillCircle(exit.x, exit.y, tile * 0.39);
-    g.lineStyle(2, COLORS.green, 0.9).strokeCircle(exit.x, exit.y, tile * 0.34);
-    this.addLabel(exit.x, exit.y, 'E', Math.max(10, tile * 0.48), '#9ef0c2', 'center', 'bold');
 
-    v.packages.forEach((p, index) => {
+    // Extraction point.
+    const exit = center(v.exit);
+    for (let k = 3; k >= 1; k -= 1) {
+      g.fillStyle(COLORS.green, 0.03);
+      g.fillCircle(exit.x, exit.y, tile * 0.3 * k);
+    }
+    g.fillStyle(0x0f3329, 0.95);
+    g.fillCircle(exit.x, exit.y, tile * 0.32);
+    g.lineStyle(2, COLORS.green, 0.95);
+    g.strokeCircle(exit.x, exit.y, tile * 0.3);
+    g.fillStyle(0x9ef0c2, 0.9);
+    g.fillTriangle(exit.x, exit.y - tile * 0.16, exit.x - tile * 0.11, exit.y + tile * 0.1, exit.x + tile * 0.11, exit.y + tile * 0.1);
+
+    // Intel drops.
+    v.packages.forEach((p) => {
       if (p.collected) return;
       const c = center(p);
-      g.fillStyle(0x533c1a, 0.95).fillCircle(c.x, c.y, tile * 0.36);
-      g.lineStyle(2, COLORS.amber, 1).strokeCircle(c.x, c.y, tile * 0.3);
-      this.addLabel(c.x, c.y, '◆', Math.max(9, tile * 0.43), '#ffd98a', 'center', 'bold');
+      for (let k = 3; k >= 1; k -= 1) {
+        g.fillStyle(COLORS.amber, 0.03);
+        g.fillCircle(c.x, c.y, tile * 0.26 * k);
+      }
+      g.fillStyle(0x2c2110, 0.95);
+      g.fillCircle(c.x, c.y, tile * 0.3);
+      g.lineStyle(2, COLORS.amber, 0.95);
+      g.strokeCircle(c.x, c.y, tile * 0.27);
+      g.fillStyle(0xffd98a, 0.95);
+      const r = tile * 0.12;
+      g.fillTriangle(c.x, c.y - r, c.x + r, c.y, c.x, c.y + r);
+      g.fillTriangle(c.x, c.y - r, c.x - r, c.y, c.x, c.y + r);
     });
 
+    // Last known position of a hidden runner.
     if (v.role === 'hunter' && !v.runner && v.lastKnownRunner) {
       const c = center(v.lastKnownRunner);
-      g.lineStyle(2, COLORS.amber, 0.65).strokeCircle(c.x, c.y, tile * 0.42);
-      this.addLabel(c.x, c.y, '?', Math.max(10, tile * 0.46), '#ffd98a', 'center', 'bold');
+      g.lineStyle(2, COLORS.amber, 0.5);
+      g.strokeCircle(c.x, c.y, tile * 0.36);
+      g.lineStyle(1, COLORS.amber, 0.25);
+      g.strokeCircle(c.x, c.y, tile * 0.46);
     }
 
-    const hunter = center(v.hunter);
-    g.fillStyle(0x3f2525, 1).fillCircle(hunter.x, hunter.y, tile * 0.38);
-    g.lineStyle(2, 0xff997d, 1).strokeCircle(hunter.x, hunter.y, tile * 0.37);
-    this.addLabel(hunter.x, hunter.y, 'H', Math.max(9, tile * 0.43), '#ffe0d4', 'center', 'bold');
+    const placeToken = (role, cell, own) => {
+      if (!cell) return null;
+      const cx = x + cell.x * tile + tile / 2;
+      const cy = y + cell.y * tile + tile / 2;
+      const token = art.drawToken(this, cx, cy, tile, role, {
+        own,
+        ghosted: role === 'runner' && Boolean(v.runnerHiddenThisTurn)
+      });
+      const prev = this.tokenPositions[role];
+      if (prev && (prev.x !== cell.x || prev.y !== cell.y)) {
+        const px = x + prev.x * tile + tile / 2;
+        const py = y + prev.y * tile + tile / 2;
+        token.setPosition(px, py);
+        this.tweens.add({ targets: token, x: cx, y: cy, duration: 280, ease: 'Cubic.easeOut' });
+      }
+      this.tokenPositions[role] = { x: cell.x, y: cell.y };
+      return token;
+    };
 
-    if (v.runner) {
-      const runner = center(v.runner);
-      g.fillStyle(0x103843, 1).fillCircle(runner.x, runner.y, tile * 0.38);
-      g.lineStyle(2, COLORS.cyan, 1).strokeCircle(runner.x, runner.y, tile * 0.37);
-      this.addLabel(runner.x, runner.y, 'R', Math.max(9, tile * 0.43), '#d8fcff', 'center', 'bold');
-    }
+    const isRunner = v.role === 'runner';
+    placeToken('hunter', v.hunter, !isRunner);
+    placeToken('runner', v.runner, isRunner);
 
     // Interactive hit targets are drawn after all map art.
     for (let gy = 0; gy < v.city.height; gy += 1) {
