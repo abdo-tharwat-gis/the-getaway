@@ -109,6 +109,26 @@ class Graphics extends DisplayObject {
   }
 }
 
+// A pre-rendered bitmap (an offscreen canvas) blitted as one object. Used for
+// scenery that would be wasteful to redraw on every frame.
+class ImageObject extends DisplayObject {
+  constructor(scene, canvas, x, y, w, h) {
+    super(scene);
+    this.canvas = canvas;
+    this.x = x; this.y = y;
+    this._w = w; this._h = h;
+    this.originX = 0; this.originY = 0;
+  }
+  draw(ctx) {
+    if (!this.canvas) return;
+    ctx.save();
+    applyTransform(ctx, this);
+    ctx.globalAlpha = this.alpha;
+    ctx.drawImage(this.canvas, 0, 0, this._w, this._h);
+    ctx.restore();
+  }
+}
+
 class Rect extends DisplayObject {
   constructor(scene, x, y, w, h, color = 0xffffff, alpha = 1) {
     super(scene);
@@ -348,7 +368,8 @@ export class Game {
       graphics: () => this.track(new Graphics(this.sceneInstance)),
       text: (x, y, text, style) => this.track(new Text(this.sceneInstance, x, y, text, style)),
       rectangle: (x, y, w, h, color, alpha) => this.track(new Rect(this.sceneInstance, x, y, w, h, color, alpha)),
-      container: (x, y) => this.track(new Container(this.sceneInstance, x, y))
+      container: (x, y) => this.track(new Container(this.sceneInstance, x, y)),
+      image: (canvas, x, y, w, h) => this.track(new ImageObject(this.sceneInstance, canvas, x, y, w, h))
     };
     this.resize();
     window.addEventListener('resize', () => { this.resize(); this.scale.emit('resize'); });

@@ -818,10 +818,14 @@ export default class GameScene extends Scene {
         const px = x + gx * tile;
         const py = y + gy * tile;
         const fade = 1 - (dist - 1) / Math.max(1, this.getMaxSteps());
-        g.fillStyle(tint, 0.1 + 0.12 * fade);
-        g.fillRoundedRect(px + tile * 0.14, py + tile * 0.14, tile * 0.72, tile * 0.72, tile * 0.16);
-        g.lineStyle(1, tint, 0.35 + 0.3 * fade);
-        g.strokeRoundedRect(px + tile * 0.14, py + tile * 0.14, tile * 0.72, tile * 0.72, tile * 0.16);
+        g.fillStyle(0x02070c, 0.3);
+        g.fillRoundedRect(px + tile * 0.1, py + tile * 0.1, tile * 0.8, tile * 0.8, tile * 0.18);
+        g.fillStyle(tint, 0.14 + 0.16 * fade);
+        g.fillRoundedRect(px + tile * 0.13, py + tile * 0.13, tile * 0.74, tile * 0.74, tile * 0.17);
+        g.lineStyle(Math.max(1, tile * 0.055), tint, 0.45 + 0.35 * fade);
+        g.strokeRoundedRect(px + tile * 0.13, py + tile * 0.13, tile * 0.74, tile * 0.74, tile * 0.17);
+        g.fillStyle(tint, 0.35 + 0.35 * fade);
+        g.fillCircle(px + tile / 2, py + tile / 2, Math.max(1.1, tile * 0.06));
       }
     }
 
@@ -865,15 +869,25 @@ export default class GameScene extends Scene {
       g.strokeCircle(c.x, c.y, tile * 0.46);
     }
 
+    const facingFrom = (from, to) => {
+      if (!from || !to) return 'down';
+      const dx = to.x - from.x;
+      const dy = to.y - from.y;
+      if (Math.abs(dx) >= Math.abs(dy)) return dx > 0 ? 'right' : dx < 0 ? 'left' : 'down';
+      return dy > 0 ? 'down' : 'up';
+    };
     const placeToken = (role, cell, own, route) => {
       if (!cell) return null;
       const cx = x + cell.x * tile + tile / 2;
       const cy = y + cell.y * tile + tile / 2;
+      const prev = this.tokenPositions[role];
+      const ahead = route && route.length ? route[route.length - 1] : null;
+      const facing = facingFrom(prev, ahead || cell);
       const token = art.drawToken(this, cx, cy, tile, role, {
         own,
-        ghosted: role === 'runner' && Boolean(v.runnerHiddenThisTurn)
+        ghosted: role === 'runner' && Boolean(v.runnerHiddenThisTurn),
+        facing
       });
-      const prev = this.tokenPositions[role];
       if (prev && (prev.x !== cell.x || prev.y !== cell.y)) {
         const points = [{ x: x + prev.x * tile + tile / 2, y: y + prev.y * tile + tile / 2 }];
         if (route && route.length) {
@@ -881,13 +895,25 @@ export default class GameScene extends Scene {
         } else {
           points.push({ x: cx, y: cy });
         }
+        const steps = Math.max(1, points.length - 1);
         token.setPosition(points[0].x, points[0].y);
         this.tweens.add({
           targets: token,
           path: points,
-          duration: Math.min(720, 120 * Math.max(1, points.length - 1)),
+          duration: Math.min(900, 165 * steps),
           ease: 'Sine.easeInOut'
         });
+        // A visible step: the body lifts once per tile walked.
+        if (token.body) {
+          this.tweens.add({
+            targets: token.body,
+            y: { from: 0, to: -Math.max(1.2, tile * 0.07) },
+            duration: Math.max(70, 165 / 2),
+            yoyo: true,
+            repeat: Math.max(1, steps * 2 - 1),
+            ease: 'Sine.easeInOut'
+          });
+        }
       }
       this.tokenPositions[role] = { x: cell.x, y: cell.y };
       return token;
