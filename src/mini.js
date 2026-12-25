@@ -236,48 +236,76 @@ function recordHit(obj, ctx) {
 
 class TweenManager {
   constructor(game) { this.game = game; this.items = []; }
+
   add(config) {
+    const targets = Array.isArray(config.targets) ? config.targets : [config.targets];
+    const tracks = [];
+    for (const key of ['x', 'y', 'alpha', 'scaleX', 'scaleY']) {
+      const spec = config[key];
+      if (spec === undefined) continue;
+      if (spec && typeof spec === 'object') {
+        tracks.push({ key, from: targets.map(() => spec.from ?? 0), to: targets.map(() => spec.to ?? 0) });
+      } else {
+        tracks.push({ key, from: targets.map((t) => Number(t[key]) || 0), to: targets.map(() => spec) });
+      }
+    }
     const tween = {
-      targets: Array.isArray(config.targets) ? config.targets : [config.targets],
-      config,
+      targets,
+      tracks,
+      path: config.path || null,
+      duration: config.duration ?? 300,
+      delay: config.delay ?? 0,
+      ease: config.ease || 'linear',
+      yoyo: Boolean(config.yoyo),
+      repeat: config.repeat ?? 0,
       elapsed: 0,
-      done: 0
+      done: 0,
+      finished: false
     };
     this.items.push(tween);
     return tween;
   }
+
   update(dt) {
     if (!this.items.length) return false;
-    let active = false;
     for (const tween of this.items) {
+      if (tween.delay > 0) { tween.delay -= dt; this.game.dirty = true; continue; }
       tween.elapsed += dt;
-      const { duration = 300, yoyo, repeat = 0, ease = 'linear', from = {}, to = {} } = tween.config;
-      const cycle = Math.min(1, tween.elapsed / duration);
-      const eased = (EASES[ease] || EASES.linear)(yoyo && tween.elapsed > duration ? 1 - cycle : cycle);
-      for (const target of tween.targets) {
-        const props = { ...tween.config };
-        for (const key of ['x', 'y', 'alpha', 'scaleX', 'scaleY']) {
-          const spec = props[key];
-          if (!spec) continue;
-          if (typeof spec === 'object') {
-            const start = spec.from ?? target[key];
-            const end = spec.to ?? target[key];
-            target[key] = start + (end - start) * eased;
-          } else if (tween.config.from?.[key] !== undefined) {
-            const start = tween.config.from[key];
-            target[key] = start + (spec - start) * eased;
-          }
+      const raw = Math.min(1, tween.elapsed / tween.duration);
+      const eased = (EASES[tween.ease] || EASES.linear)(tween.yoyo && tween.elapsed > tween.duration ? 1 - raw : raw);
+      tween.targets.forEach((target, index) => {
+        if (tween.path && tween.path.length) {
+          const segments = tween.path.length - 1;
+          const pos = eased * segments;
+          const i = Math.min(segments - 1, Math.floor(pos));
+          const local = segments === 0 ? 0 : pos - i;
+          const a = tween.path[i];
+          const b = tween.path[i + 1] || a;
+          target.x = a.x + (b.x - a.x) * local;
+          target.y = a.y + (b.y - a.y) * local;
         }
-      }
+        for (const track of tween.tracks) {
+          const from = track.from[index] ?? 0;
+          const to = track.to[index] ?? 0;
+          target[track.key] = from + (to - from) * eased;
+        }
+      });
       this.game.dirty = true;
-      if (tween.elapsed >= duration) {
+      if (tween.elapsed >= tween.duration) {
         tween.done += 1;
-        if (repeat === -1 || tween.done <= repeat) {
+        if (tween.repeat === -1 || tween.done <= tween.repeat) {
           tween.elapsed = 0;
+          if (tween.yoyo) {
+            for (const track of tween.tracks) {
+              const from = track.from;
+              track.from = track.to;
+              track.to = from;
+            }
+          }
+        } else {
+          tween.finished = true;
         }
       }
-      if (repeat !== -1 && tween.done > repeat) tween.finished = true;
-      else active = true;
     }
     this.items = this.items.filter((t) => !t.finished);
     return true;

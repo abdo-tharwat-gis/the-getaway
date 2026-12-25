@@ -722,6 +722,7 @@ export default class GameScene extends Scene {
 
     const m = this.getBoardMetrics(w, h);
     this.lastBoardLayout = m;
+    this.reachable = this.computeReachable(v, this.getMaxSteps());
     this.drawCity(m, v);
     this.drawBoardMarkers(m, v);
     this.drawRoute(m, v);
@@ -757,7 +758,7 @@ export default class GameScene extends Scene {
     this.addLabel(left, top + 15, `SITUATION  ·  TURN ${v.turn} / ${v.maxTurns}`, 9, COLORS.muted, 'left', 'bold').setLetterSpacing(1.6);
     this.addLabel(right, top + 15, `SCORE  ${v.scores[0]} — ${v.scores[1]}`, 9, COLORS.muted, 'right', 'bold');
 
-    const eventText = this.statusMessage || v.lastEvent || 'Waiting for the city to move.';
+    const eventText = this.statusMessage || this.describeTurn(v);
     const eventLabel = this.addLabel(left, top + 38, eventText, 12, roleRunner ? '#bfe9ee' : '#ffd0b4', 'left', 'bold');
     if (eventLabel?.setWordWrapWidth) eventLabel.setWordWrapWidth(pw - 28);
 
@@ -807,6 +808,23 @@ export default class GameScene extends Scene {
     const center = (p) => ({ x: x + p.x * tile + tile / 2, y: y + p.y * tile + tile / 2 });
     const g = this.add.graphics();
 
+    // Every tile this action can actually reach, lit before he touches anything.
+    if (!this.locked) {
+      const reach = this.reachable || new Map();
+      const tint = v.role === 'runner' ? COLORS.cyan : COLORS.amber;
+      for (const [key, dist] of reach) {
+        if (dist === 0) continue;
+        const [gx, gy] = key.split(',').map(Number);
+        const px = x + gx * tile;
+        const py = y + gy * tile;
+        const fade = 1 - (dist - 1) / Math.max(1, this.getMaxSteps());
+        g.fillStyle(tint, 0.1 + 0.12 * fade);
+        g.fillRoundedRect(px + tile * 0.14, py + tile * 0.14, tile * 0.72, tile * 0.72, tile * 0.16);
+        g.lineStyle(1, tint, 0.35 + 0.3 * fade);
+        g.strokeRoundedRect(px + tile * 0.14, py + tile * 0.14, tile * 0.72, tile * 0.72, tile * 0.16);
+      }
+    }
+
     // Extraction point.
     const exit = center(v.exit);
     for (let k = 3; k >= 1; k -= 1) {
@@ -847,7 +865,7 @@ export default class GameScene extends Scene {
       g.strokeCircle(c.x, c.y, tile * 0.46);
     }
 
-    const placeToken = (role, cell, own) => {
+    const placeToken = (role, cell, own, route) => {
       if (!cell) return null;
       const cx = x + cell.x * tile + tile / 2;
       const cy = y + cell.y * tile + tile / 2;
@@ -857,18 +875,30 @@ export default class GameScene extends Scene {
       });
       const prev = this.tokenPositions[role];
       if (prev && (prev.x !== cell.x || prev.y !== cell.y)) {
-        const px = x + prev.x * tile + tile / 2;
-        const py = y + prev.y * tile + tile / 2;
-        token.setPosition(px, py);
-        this.tweens.add({ targets: token, x: cx, y: cy, duration: 280, ease: 'Cubic.easeOut' });
+        const points = [{ x: x + prev.x * tile + tile / 2, y: y + prev.y * tile + tile / 2 }];
+        if (route && route.length) {
+          for (const step of route) points.push({ x: x + step.x * tile + tile / 2, y: y + step.y * tile + tile / 2 });
+        } else {
+          points.push({ x: cx, y: cy });
+        }
+        token.setPosition(points[0].x, points[0].y);
+        this.tweens.add({
+          targets: token,
+          path: points,
+          duration: Math.min(720, 120 * Math.max(1, points.length - 1)),
+          ease: 'Sine.easeInOut'
+        });
       }
       this.tokenPositions[role] = { x: cell.x, y: cell.y };
       return token;
     };
 
     const isRunner = v.role === 'runner';
-    placeToken('hunter', v.hunter, !isRunner);
-    placeToken('runner', v.runner, isRunner);
+    // A plotted route walks your own figure to the tile you tapped, before you lock in.
+    const route = (!this.locked && this.selectedPath.length) ? this.selectedPath : null;
+    const destination = route ? route[route.length - 1] : null;
+    placeToken('hunter', !isRunner && destination ? destination : v.hunter, !isRunner, !isRunner ? route : null);
+    placeToken('runner', isRunner && destination ? destination : v.runner, isRunner, isRunner ? route : null);
 
     // Interactive hit targets are drawn after all map art.
     for (let gy = 0; gy < v.city.height; gy += 1) {
@@ -921,7 +951,7 @@ export default class GameScene extends Scene {
       this.addButton(x, y, bw, 52, `${ability.label}\n${ability.sub}`, () => {
         this.selectedAbility = ability.id;
         this.selectedPath = [];
-        this.statusMessage = ability.id === 'scan' ? 'Move to a tile. The scan searches a radius of 4 around your final position.' : 'Choose a reachable street tile to plot your route.';
+        this.statusMessage = '';
         this.render();
       }, {
         fill: selected ? (isRunner ? 0x10404a : 0x48351d) : 0x1a2836,
@@ -942,25 +972,91 @@ export default class GameScene extends Scene {
     return 2;
   }
 
+  computeReachable(v, maxSteps) {
+    const grid = v.city.grid;
+    const start = v.role === 'runner' ? v.runner : v.hunter;
+    const out = new Map();
+    if (!start) return out;
+    const key = (p) => `${p.x},${p.y}`;
+    out.set(key(start), 0);
+    let frontier = [{ ...start }];
+    for (let step = 1; step <= maxSteps; step += 1) {
+      const next = [];
+      for (const cell of frontier) {
+        for (const d of [{ x: 1, y: 0 }, { x: -1, y: 0 }, { x: 0, y: 1 }, { x: 0, y: -1 }]) {
+          const nx = cell.x + d.x;
+          const ny = cell.y + d.y;
+          if (nx < 0 || ny < 0 || ny >= grid.length || nx >= grid[0].length) continue;
+          if (grid[ny][nx] !== 1) continue;
+          const k = `${nx},${ny}`;
+          if (out.has(k)) continue;
+          out.set(k, step);
+          next.push({ x: nx, y: ny });
+        }
+      }
+      frontier = next;
+      if (!frontier.length) break;
+    }
+    return out;
+  }
+
+  actionName(v) {
+    const a = this.selectedAbility;
+    const names = { move: 'MOVE', sprint: 'SPRINT', ghost: 'GHOST', patrol: 'PATROL', boost: 'BOOST', scan: 'SCAN' };
+    return names[a] || a.toUpperCase();
+  }
+
+  describeTurn(v) {
+    const name = this.actionName(v);
+    const steps = this.getMaxSteps();
+    const charge = v.ownCharges || {};
+    const left = { sprint: charge.sprint, ghost: charge.ghost, boost: charge.boost, scan: charge.scan }[this.selectedAbility];
+    const chargeText = typeof left === 'number' ? ` · ${left} left` : '';
+    if (this.locked) return `${name} locked in · waiting for your rival`;
+    if (this.selectedPath.length) {
+      const n = this.selectedPath.length;
+      const what = this.selectedAbility === 'scan'
+        ? 'LOCK IN to sweep a radius of 4'
+        : `LOCK IN to move ${n} step${n === 1 ? '' : 's'}`;
+      return `${name}${chargeText} · ${n}/${steps} step${steps === 1 ? '' : 's'} · ${what}`;
+    }
+    const how = this.selectedAbility === 'scan'
+      ? 'tap one lit tile, then lock in to sweep radius 4'
+      : `tap a lit tile to plot up to ${steps} step${steps === 1 ? '' : 's'}`;
+    return `${name}${chargeText} · ${steps} step${steps === 1 ? '' : 's'} · ${how}`;
+  }
+
   chooseDestination(destination) {
     const v = this.gameView;
     if (!v || this.locked) return;
     const start = v.role === 'runner' ? v.runner : v.hunter;
     if (!start) return;
-    const path = this.findPath(v.city.grid, start, destination);
-    if (!path) {
-      this.statusMessage = 'That block is closed. Choose another street.';
+    const maxSteps = this.getMaxSteps();
+    const name = this.actionName(v);
+    if (v.city.grid[destination.y]?.[destination.x] !== 1) {
+      this.statusMessage = 'That is a building, not a street. Tap a lit tile.';
       this.render();
       return;
     }
-    const maxSteps = this.getMaxSteps();
+    if (destination.x === start.x && destination.y === start.y) {
+      this.selectedPath = [];
+      this.statusMessage = `${name} · staying put · LOCK IN to hold this turn`;
+      this.render();
+      return;
+    }
+    const path = this.findPath(v.city.grid, start, destination);
+    if (!path) {
+      this.statusMessage = 'No street route to that tile. Tap a lit tile.';
+      this.render();
+      return;
+    }
     if (path.length > maxSteps) {
-      this.statusMessage = `That route needs ${path.length} steps. This action allows ${maxSteps}.`;
+      this.statusMessage = `${path.length} steps is too far for ${name} (${maxSteps}). Tap one of the lit tiles.`;
       this.render();
       return;
     }
     this.selectedPath = path;
-    this.statusMessage = path.length ? `Route plotted · ${path.length} step${path.length === 1 ? '' : 's'}. Lock it when ready.` : 'Holding position. Lock in to resolve this turn.';
+    this.statusMessage = '';
     this.render();
   }
 
