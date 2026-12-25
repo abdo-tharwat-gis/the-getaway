@@ -1,0 +1,26 @@
+{
+  "name": "the-getaway-online-game",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "The Getaway — a 1v1 online tactical pursuit game built with Phaser 3 and Socket.IO.",
+  "engines": { "node": ">=20 <25" },
+  "scripts": {
+    "dev": "concurrently -k \"npm:dev:server\" \"npm:dev:client\"",
+    "dev:server": "node --watch server/index.js",
+    "dev:client": "vite --host 0.0.0.0",
+    "build": "vite build",
+    "start": "node server/index.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "express": "4.22.3",
+    "phaser": "3.90.0",
+    "socket.io": "4.8.4",
+    "socket.io-client": "4.8.4"
+  },
+  "devDependencies": {
+    "concurrently": "9.2.5",
+    "vite": "6.4.6"
+  }
+}

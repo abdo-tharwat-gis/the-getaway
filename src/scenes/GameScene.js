@@ -1,0 +1,827 @@
+import Phaser from 'phaser';
+import { io } from 'socket.io-client';
+
+const COLORS = {
+  bg: 0x080d16,
+  panel: 0x101a29,
+  panel2: 0x142236,
+  line: 0x26374b,
+  text: '#edf4fb',
+  muted: '#91a4ba',
+  cyan: 0x48d7e8,
+  cyanText: '#78e5ee',
+  amber: 0xf2b64c,
+  amberText: '#f2b64c',
+  red: 0xff6b72,
+  green: 0x72d8a0,
+  road: 0x182536,
+  road2: 0x1d2c3e,
+  building: 0x243348,
+  building2: 0x2d4056
+};
+
+const SESSION_KEY = 'the-getaway-session-v1';
+const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
+
+function formatError(code) {
+  const messages = {
+    ROOM_NOT_FOUND: 'That room code does not exist.',
+    GAME_ALREADY_STARTED: 'This chase has already started.',
+    ROOM_FULL: 'This room already has two players.',
+    REJOIN_NOT_FOUND: 'Your old session could not be restored.',
+    NOT_IN_ROOM: 'You are no longer connected to a room.',
+    ROUND_NOT_ACTIVE: 'This round is not active.',
+    NOT_WAITING: 'The room is not waiting for readiness.',
+    MATCH_NOT_FINISHED: 'The match is still running.'
+  };
+  return messages[code] || code || 'Something went wrong. Please try again.';
+}
+
+export default class GameScene extends Phaser.Scene {
+  constructor() {
+    super('GameScene');
+    this.mode = 'menu';
+    this.socket = null;
+    this.room = null;
+    this.gameView = null;
+    this.matchResult = null;
+    this.name = localStorage.getItem('getaway-name') || `PLAYER-${Math.floor(10 + Math.random() * 89)}`;
+    this.playerIndex = null;
+    this.lastRole = null;
+    this.joinCode = '';
+    this.inputMode = null;
+    this.selectedAbility = 'move';
+    this.selectedPath = [];
+    this.statusMessage = '';
+    this.locked = false;
+    this.lastBoardLayout = null;
+    this.shareUrl = '';
+    this.textOverlay = null;
+    this.textField = null;
+  }
+
+  create() {
+    this.cameras.main.setBackgroundColor(COLORS.bg);
+    this.socket = io(this.getServerUrl(), { reconnection: true, reconnectionAttempts: Infinity, timeout: 10000 });
+    this.socket.on('connect', () => this.handleConnected());
+    this.socket.on('connect_error', () => {
+      if (!this.room) {
+        this.statusMessage = 'Cannot reach the game server. Check your connection.';
+        this.render();
+      }
+    });
+    this.socket.on('disconnect', () => {
+      this.statusMessage = 'Connection lost. Reconnecting…';
+      this.render();
+    });
+    this.socket.on('room:update', (room) => {
+      this.room = room;
+      if (this.mode !== 'playing' && this.mode !== 'roundEnd' && this.mode !== 'matchEnd') this.mode = 'lobby';
+      this.render();
+    });
+    this.socket.on('match:started', () => {
+      this.mode = 'playing';
+      this.statusMessage = 'Both players are in. The chase begins.';
+      this.selectedPath = [];
+      this.render();
+    });
+    this.socket.on('round:started', () => {
+      this.mode = 'playing';
+      this.selectedPath = [];
+      this.selectedAbility = 'move';
+      this.locked = false;
+      this.statusMessage = 'Roles have switched. New route, new chase.';
+      this.render();
+    });
+    this.socket.on('game:view', (view) => {
+      const previousTurn = this.gameView?.turn;
+      this.gameView = view;
+      this.playerIndex = view.ownIndex;
+      if (this.lastRole !== view.role) {
+        this.selectedAbility = view.role === 'runner' ? 'move' : 'patrol';
+        this.lastRole = view.role;
+        this.statusMessage = '';
+      }
+      const exhausted = (this.selectedAbility === 'sprint' && view.ownCharges.sprint < 1)
+        || (this.selectedAbility === 'ghost' && view.ownCharges.ghost < 1)
+        || (this.selectedAbility === 'boost' && view.ownCharges.boost < 1)
+        || (this.selectedAbility === 'scan' && view.ownCharges.scan < 1);
+      if (exhausted) this.selectedAbility = view.role === 'runner' ? 'move' : 'patrol';
+      this.locked = Boolean(view.ownLocked);
+      if (view.phase === 'round-end') this.mode = 'roundEnd';
+      else this.mode = 'playing';
+      if (!this.locked) {
+        this.selectedPath = [];
+        if (previousTurn !== undefined && view.turn !== previousTurn) this.statusMessage = '';
+      }
+      this.render();
+    });
+    this.socket.on('match:ended', (result) => {
+      this.matchResult = result;
+      this.mode = 'matchEnd';
+      this.render();
+    });
+    this.socket.on('room:notice', (notice) => {
+      this.clearSession();
+      this.room = null;
+      this.gameView = null;
+      this.playerIndex = null;
+      window.history.replaceState({}, '', window.location.pathname);
+      this.mode = 'menu';
+      this.statusMessage = notice?.message || 'Your opponent left the room.';
+      this.render();
+    });
+    this.socket.on('room:rematch-ready', () => {
+      this.matchResult = null;
+      this.gameView = null;
+      this.room = { ...this.room, phase: 'lobby', players: this.room?.players || [] };
+      this.mode = 'lobby';
+      this.render();
+    });
+    this.textOverlay = document.getElementById('text-overlay');
+    this.textField = document.getElementById('text-overlay-input');
+    this.textField?.addEventListener('input', () => {
+      const value = this.textField.value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+      if (this.mode === 'joining') this.joinCode = value.slice(0, 6);
+      else if (this.inputMode === 'name') this.name = value.slice(0, 16);
+    });
+    this.textField?.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter') return;
+      event.preventDefault();
+      if (this.mode === 'joining') this.joinRoom();
+      else if (this.inputMode === 'name') this.saveName();
+    });
+    this.scale.on('resize', () => this.render());
+
+    const params = new URLSearchParams(window.location.search);
+    const inviteCode = params.get('room');
+    const saved = this.readSession();
+    if (inviteCode && !saved) {
+      this.joinCode = inviteCode.toUpperCase().slice(0, 6);
+      this.mode = 'joining';
+    }
+    this.render();
+  }
+
+  getServerUrl() {
+    if (import.meta.env.DEV) return import.meta.env.VITE_SERVER_URL || `${window.location.protocol}//${window.location.hostname}:3000`;
+    return undefined;
+  }
+
+  readSession() {
+    try { return JSON.parse(sessionStorage.getItem(SESSION_KEY) || 'null'); }
+    catch { return null; }
+  }
+
+  saveSession(session) {
+    sessionStorage.setItem(SESSION_KEY, JSON.stringify(session));
+  }
+
+  clearSession() {
+    sessionStorage.removeItem(SESSION_KEY);
+    this.room = null;
+    this.gameView = null;
+    this.matchResult = null;
+    this.playerIndex = null;
+    this.lastRole = null;
+    this.selectedAbility = 'move';
+    this.selectedPath = [];
+    this.locked = false;
+  }
+
+  handleConnected() {
+    const saved = this.readSession();
+    if (saved?.code && saved?.token) {
+      this.socket.emit('room:rejoin', saved, (result) => {
+        if (result?.ok) {
+          this.playerIndex = result.playerIndex;
+          this.room = { code: result.code, phase: result.phase, players: [] };
+          this.mode = result.phase === 'match-end' ? 'lobby' : 'lobby';
+          this.statusMessage = 'Session restored.';
+          this.render();
+        } else {
+          this.clearSession();
+          this.mode = 'menu';
+          this.statusMessage = 'Your previous room expired. Create or join a new one.';
+          this.render();
+        }
+      });
+    }
+  }
+
+  handleKey(event) {
+    if (this.mode !== 'joining' && this.inputMode !== 'name') return;
+    if (event.key === 'Enter') {
+      if (this.mode === 'joining') this.joinRoom();
+      else this.saveName();
+    } else if (event.key === 'Backspace') {
+      if (this.mode === 'joining') this.joinCode = this.joinCode.slice(0, -1);
+      else this.name = this.name.slice(0, -1);
+      this.render();
+    } else if (/^[a-z0-9]$/i.test(event.key)) {
+      if (this.mode === 'joining' && this.joinCode.length < 6) this.joinCode += event.key.toUpperCase();
+      else if (this.inputMode === 'name' && this.name.length < 16) this.name += event.key.toUpperCase();
+      this.render();
+    }
+  }
+
+  saveName() {
+    this.name = this.name.trim().replace(/[^A-Z0-9_ -]/gi, '').slice(0, 16) || 'PLAYER';
+    localStorage.setItem('getaway-name', this.name);
+    this.inputMode = null;
+    this.render();
+  }
+
+  createRoom() {
+    if (!this.socket?.connected) {
+      this.statusMessage = 'Still connecting to the game server…';
+      this.render();
+      return;
+    }
+    this.socket.emit('room:create', { name: this.name }, (result) => {
+      if (!result?.ok) return this.showError(formatError(result?.error));
+      this.playerIndex = result.playerIndex;
+      this.saveSession({ code: result.code, token: result.token, name: this.name, playerIndex: result.playerIndex });
+      this.room = { code: result.code, phase: 'lobby', players: [{ index: 0, name: this.name, online: true, ready: false }, null] };
+      this.shareUrl = `${window.location.origin}${window.location.pathname}?room=${result.code}`;
+      this.mode = 'lobby';
+      this.statusMessage = 'Room created. Send the invite link to your opponent.';
+      this.render();
+    });
+  }
+
+  joinRoom() {
+    const code = this.joinCode.trim().toUpperCase();
+    if (code.length < 5) {
+      this.statusMessage = 'Enter the 5-character room code.';
+      this.render();
+      return;
+    }
+    if (!this.socket?.connected) {
+      this.statusMessage = 'Still connecting to the game server…';
+      this.render();
+      return;
+    }
+    this.socket.emit('room:join', { code, name: this.name }, (result) => {
+      if (!result?.ok) {
+        this.statusMessage = formatError(result?.error);
+        this.render();
+        return;
+      }
+      this.playerIndex = result.playerIndex;
+      this.saveSession({ code: result.code, token: result.token, name: this.name, playerIndex: result.playerIndex });
+      this.room = { code: result.code, phase: 'lobby', players: [] };
+      this.shareUrl = `${window.location.origin}${window.location.pathname}?room=${result.code}`;
+      this.mode = 'lobby';
+      this.statusMessage = 'Joined. Both players must ready up.';
+      this.render();
+    });
+  }
+
+  showError(message) {
+    this.statusMessage = message;
+    this.mode = 'menu';
+    this.render();
+  }
+
+  emitReady() {
+    this.socket.emit('player:ready', {}, (result) => {
+      if (!result?.ok) {
+        this.statusMessage = formatError(result?.error);
+        this.render();
+      } else {
+        this.statusMessage = 'Ready. Waiting for the other player…';
+      }
+    });
+  }
+
+  copyInvite() {
+    const url = this.shareUrl || `${window.location.origin}${window.location.pathname}?room=${this.room?.code || ''}`;
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(url).then(() => {
+        this.statusMessage = 'Invite link copied.';
+        this.render();
+      }).catch(() => this.showCopyFallback(url));
+    } else this.showCopyFallback(url);
+  }
+
+  showCopyFallback(url) {
+    this.statusMessage = `Copy this invite: ${url}`;
+    this.render();
+  }
+
+  leaveRoom() {
+    this.socket.emit('room:leave', {}, () => {
+      this.clearSession();
+      this.mode = 'menu';
+      this.statusMessage = '';
+      window.history.replaceState({}, '', window.location.pathname);
+      this.render();
+    });
+  }
+
+  rematch() {
+    this.socket.emit('match:rematch', {}, (result) => {
+      if (!result?.ok) {
+        this.statusMessage = formatError(result?.error);
+        this.render();
+      } else {
+        this.statusMessage = 'Rematch vote recorded. Waiting for your opponent…';
+        this.render();
+      }
+    });
+  }
+
+  readyNextRound() {
+    this.socket.emit('player:ready', {}, (result) => {
+      if (!result?.ok) {
+        this.statusMessage = formatError(result?.error);
+        this.render();
+      } else {
+        this.statusMessage = 'Ready for the role switch. Waiting for your opponent…';
+        this.render();
+      }
+    });
+  }
+
+  addLabel(x, y, value, size = 16, color = COLORS.text, align = 'center', weight = 'normal') {
+    return this.add.text(x, y, String(value), {
+      fontFamily: 'Inter, Arial, sans-serif',
+      fontSize: `${size}px`,
+      color,
+      fontStyle: weight,
+      align,
+      resolution: 2,
+      wordWrap: { width: Math.max(100, this.scale.width - 36) },
+      lineSpacing: 3
+    }).setOrigin(align === 'left' ? 0 : align === 'right' ? 1 : 0.5);
+  }
+
+  addButton(x, y, w, h, label, callback, options = {}) {
+    const fill = options.fill ?? COLORS.panel2;
+    const stroke = options.stroke ?? COLORS.line;
+    const disabled = Boolean(options.disabled);
+    const container = this.add.container(x, y);
+    const rect = this.add.rectangle(0, 0, w, h, fill, disabled ? 0.55 : 1)
+      .setStrokeStyle(1, stroke, 1);
+    rect.setOrigin(0.5);
+    const txt = this.add.text(0, 0, label, {
+      fontFamily: 'Inter, Arial, sans-serif',
+      fontSize: `${options.fontSize || 14}px`,
+      color: disabled ? '#6f8195' : (options.textColor || COLORS.text),
+      fontStyle: options.bold === false ? 'normal' : 'bold',
+      align: 'center',
+      resolution: 2,
+      wordWrap: { width: w - 16 }
+    }).setOrigin(0.5);
+    container.add([rect, txt]);
+    container.setSize(w, h);
+    if (!disabled) {
+      container.setInteractive(new Phaser.Geom.Rectangle(-w / 2, -h / 2, w, h), Phaser.Geom.Rectangle.Contains);
+      container.on('pointerover', () => rect.setFillStyle(options.hoverFill ?? 0x1d3147));
+      container.on('pointerout', () => rect.setFillStyle(fill));
+      container.on('pointerdown', callback);
+    }
+    return container;
+  }
+
+  addPanel(x, y, w, h, fill = COLORS.panel) {
+    const panel = this.add.rectangle(x, y, w, h, fill, 0.98).setStrokeStyle(1, COLORS.line, 1);
+    panel.setOrigin(0.5);
+    return panel;
+  }
+
+  drawBackdrop() {
+    const w = this.scale.width;
+    const h = this.scale.height;
+    const g = this.add.graphics();
+    g.fillStyle(COLORS.bg, 1).fillRect(0, 0, w, h);
+    g.lineStyle(1, 0x142133, 0.62);
+    for (let x = -h; x < w + h; x += 72) g.lineBetween(x, 0, x - h * 0.36, h);
+    g.fillStyle(0x0e1b2a, 0.35).fillCircle(w * 0.82, h * 0.18, Math.min(w, h) * 0.34);
+    g.fillStyle(0x0a2630, 0.23).fillCircle(w * 0.12, h * 0.82, Math.min(w, h) * 0.31);
+    this.addLabel(18, h - 20, 'THE GETAWAY  /  NETWORK BUILD 1.0', 10, '#53677e', 'left');
+  }
+
+  render() {
+    if (!this.children) return;
+    this.children.removeAll(true);
+    this.drawBackdrop();
+    const w = this.scale.width;
+    const h = this.scale.height;
+    if (this.mode === 'menu') this.renderMenu(w, h);
+    else if (this.mode === 'joining') this.renderJoin(w, h);
+    else if (this.mode === 'howTo') this.renderHowTo(w, h);
+    else if (this.mode === 'lobby') this.renderLobby(w, h);
+    else if (this.mode === 'playing') this.renderGame(w, h);
+    else if (this.mode === 'roundEnd') this.renderRoundEnd(w, h);
+    else if (this.mode === 'matchEnd') this.renderMatchEnd(w, h);
+    this.syncTextOverlay();
+  }
+
+  syncTextOverlay() {
+    if (!this.textOverlay || !this.textField) return;
+    const isJoin = this.mode === 'joining';
+    const isName = this.inputMode === 'name' && this.mode === 'menu';
+    const visible = isJoin || isName;
+    this.textOverlay.hidden = !visible;
+    this.textOverlay.classList.toggle('name-entry', isName);
+    this.textField.maxLength = isJoin ? 5 : 16;
+    this.textField.placeholder = isJoin ? 'ROOM CODE' : 'CALLSIGN';
+    const value = isJoin ? this.joinCode : this.name;
+    if (this.textField.value !== value) this.textField.value = value;
+  }
+
+  renderMenu(w, h) {
+    const centerY = h * 0.43;
+    this.addLabel(w / 2, centerY - 144, 'A TWO-PLAYER CITY PURSUIT', 11, COLORS.cyanText, 'center', 'bold');
+    this.addLabel(w / 2, centerY - 90, 'THE GETAWAY', clamp(w * 0.075, 34, 64), COLORS.text, 'center', 'bold');
+    this.addButton(w - 72, 28, 128, 32, 'HOW TO PLAY', () => { this.mode = 'howTo'; this.render(); }, { fill: 0x142236, stroke: 0x35506c, fontSize: 10 });
+    this.addLabel(w / 2, centerY - 40, 'OUTTHINK THE PURSUIT.', clamp(w * 0.022, 12, 17), '#a9bacb', 'center', 'bold');
+    this.addLabel(w / 2, centerY + 5, 'One runner. One hunter. One city that never gives you the same chase twice.', 13, COLORS.muted);
+    const bw = Math.min(330, w - 44);
+    this.addButton(w / 2, centerY + 94, bw, 56, 'CREATE PRIVATE ROOM', () => this.createRoom(), { fill: 0x123b4a, stroke: COLORS.cyan, textColor: '#9cf3f7', fontSize: 15 });
+    this.addButton(w / 2, centerY + 160, bw, 50, 'JOIN WITH ROOM CODE', () => { this.joinCode = ''; this.mode = 'joining'; this.statusMessage = ''; this.render(); }, { fill: 0x142236, fontSize: 14 });
+    this.addButton(w / 2, centerY + 221, bw, 38, `CALLSIGN  ·  ${this.name}`, () => { this.inputMode = 'name'; this.name = ''; this.render(); }, { fill: 0x0e1724, stroke: 0x2a3b50, textColor: COLORS.muted, fontSize: 12, bold: false });
+    if (this.inputMode === 'name') {
+      this.addLabel(w / 2, centerY + 270, 'TYPE YOUR CALLSIGN, THEN PRESS ENTER', 10, COLORS.cyanText);
+      this.addPanel(w / 2, centerY + 304, Math.min(300, w - 60), 44, 0x122132);
+      this.addLabel(w / 2, centerY + 304, '', 16, COLORS.text);
+    }
+    if (this.statusMessage) this.addLabel(w / 2, h - 68, this.statusMessage, 12, COLORS.amberText);
+    this.addLabel(w / 2, h - 44, 'PRIVATE MATCH  ·  2 PLAYERS  ·  NO AI OPPONENT', 10, '#687d91');
+  }
+
+  renderHowTo(w, h) {
+    const panelW = Math.min(620, w - 34);
+    const top = Math.max(34, h * 0.09);
+    this.addLabel(w / 2, top, 'FIELD MANUAL', 11, COLORS.cyanText, 'center', 'bold');
+    this.addLabel(w / 2, top + 37, 'HOW TO PLAY', clamp(w * 0.065, 27, 40), COLORS.text, 'center', 'bold');
+
+    const sections = [
+      {
+        title: 'RUNNER  /  ESCAPE',
+        body: 'Collect both gold Intel drops (◆), then reach the green extraction point (E). The Hunter catches you by getting within one tile or crossing your route.'
+      },
+      {
+        title: 'HUNTER  /  INTERCEPT',
+        body: 'Track the Runner and close the distance. You normally spot them within 2 tiles. SCAN searches up to 4 tiles around your destination.'
+      },
+      {
+        title: 'MOVES & SPECIAL ABILITIES',
+        body: 'Runner: MOVE 2 steps; SPRINT 3 steps (2 charges, leaves a trail); GHOST 1 step (2 charges, blocks scans this turn). Hunter: PATROL 2; BOOST 3 (2 charges); SCAN 1 (2 charges).'
+      },
+      {
+        title: 'HOW A TURN WORKS',
+        body: 'Choose an ability, tap a street tile to plot the shortest route, then LOCK IN. Both moves stay hidden until both players lock. You can lock your position to stay still. The match has 2 rounds and swaps roles; highest total score wins.'
+      }
+    ];
+    const compact = h < 650;
+    const sectionH = compact ? 86 : 105;
+    const gap = compact ? 8 : 11;
+    const startY = top + 98;
+    sections.forEach((section, index) => {
+      const y = startY + index * (sectionH + gap);
+      this.addPanel(w / 2, y + sectionH / 2, panelW, sectionH, 0x101b2a);
+      this.addLabel(w / 2 - panelW / 2 + 14, y + 17, section.title, 10, index === 0 ? COLORS.cyanText : COLORS.amberText, 'left', 'bold');
+      const body = this.add.text(w / 2 - panelW / 2 + 14, y + 36, section.body, {
+        fontFamily: 'Inter, Arial, sans-serif', fontSize: compact ? '10px' : '12px',
+        color: '#b5c4d4', align: 'left', wordWrap: { width: panelW - 28 },
+        lineSpacing: 3, resolution: 2
+      }).setOrigin(0, 0);
+    });
+    this.addButton(w / 2, h - 34, Math.min(300, w - 44), 42, 'BACK TO MENU', () => { this.mode = 'menu'; this.render(); }, { fill: 0x123b4a, stroke: COLORS.cyan, textColor: '#9cf3f7' });
+  }
+
+  renderJoin(w, h) {
+    const cy = h * 0.43;
+    this.addLabel(w / 2, cy - 115, 'JOIN A PRIVATE CHASE', 11, COLORS.cyanText, 'center', 'bold');
+    this.addLabel(w / 2, cy - 62, 'ENTER ROOM CODE', 32, COLORS.text, 'center', 'bold');
+    this.addLabel(w / 2, cy - 18, 'Ask the room host for their 5-character code.', 13, COLORS.muted);
+    this.addPanel(w / 2, cy + 58, Math.min(340, w - 42), 74, 0x101d2c);
+    this.addLabel(w / 2, cy + 58, '', 31, COLORS.cyanText, 'center', 'bold');
+    const bw = Math.min(300, w - 50);
+    this.addButton(w / 2, cy + 145, bw, 52, 'JOIN ROOM', () => this.joinRoom(), { fill: 0x123b4a, stroke: COLORS.cyan, textColor: '#9cf3f7' });
+    this.addButton(w / 2, cy + 207, bw, 44, 'BACK', () => { this.mode = 'menu'; this.statusMessage = ''; this.render(); }, { fill: 0x142236 });
+    this.addLabel(w / 2, cy + 265, 'TAP THE FIELD TO TYPE · ENTER OR JOIN ROOM', 9, '#71849a');
+    if (this.statusMessage) this.addLabel(w / 2, h - 58, this.statusMessage, 12, COLORS.amberText);
+  }
+
+  renderLobby(w, h) {
+    const cy = h * 0.42;
+    this.addLabel(w / 2, cy - 150, 'PRIVATE MATCH', 11, COLORS.cyanText, 'center', 'bold');
+    this.addLabel(w / 2, cy - 100, 'THE LOBBY', 36, COLORS.text, 'center', 'bold');
+    this.addLabel(w / 2, cy - 53, `ROOM  ${this.room?.code || '-----'}`, 19, COLORS.amberText, 'center', 'bold');
+    this.addPanel(w / 2, cy + 48, Math.min(430, w - 40), 156, 0x101b2a);
+    const players = this.room?.players || [];
+    for (let i = 0; i < 2; i += 1) {
+      const p = players[i];
+      const y = cy + 14 + i * 66;
+      this.addLabel(w / 2 - 170, y, `P${i + 1}`, 12, i === 0 ? COLORS.cyanText : COLORS.amberText, 'left', 'bold');
+      this.addLabel(w / 2 - 125, y, p?.name || 'WAITING FOR PLAYER…', 15, p ? COLORS.text : COLORS.muted, 'left', 'bold');
+      const status = p ? (p.online ? (p.ready ? 'READY' : 'ONLINE') : 'OFFLINE') : 'OPEN SLOT';
+      this.addLabel(w / 2 + 167, y, status, 10, p?.ready ? COLORS.green : COLORS.muted, 'right', 'bold');
+    }
+    const bw = Math.min(350, w - 44);
+    const sideW = (bw - 8) / 2;
+    this.addButton(w / 2 - sideW / 2 - 4, cy + 172, sideW, 48, 'COPY INVITE', () => this.copyInvite(), { fill: 0x16263a, stroke: 0x35506c, fontSize: 12 });
+    this.addButton(w / 2 + sideW / 2 + 4, cy + 172, sideW, 48, 'CANCEL ROOM', () => this.leaveRoom(), { fill: 0x0f1722, stroke: 0x2b3b4d, textColor: COLORS.muted, fontSize: 11, bold: false });
+    const bothPresent = Boolean(players[0] && players[1]);
+    const me = players[this.playerIndex ?? 0];
+    const ready = Boolean(me?.ready);
+    this.addButton(w / 2, cy + 233, bw, 52, ready ? 'WAITING FOR OPPONENT…' : 'I’M READY', () => this.emitReady(), { fill: 0x123b4a, stroke: COLORS.cyan, textColor: '#9cf3f7', disabled: !bothPresent || ready });
+    this.addLabel(w / 2, cy + 288, bothPresent ? 'Runner: collect both gold Intel drops, then reach E. Hunter: close to within one tile.' : 'Send the invite. Both players ready up to start the chase.', 11, COLORS.muted);
+    if (this.statusMessage) this.addLabel(w / 2, h - 52, this.statusMessage, 11, COLORS.amberText);
+  }
+
+  getBoardMetrics(w, h) {
+    const city = this.gameView.city;
+    const tile = Math.floor(clamp(Math.min((w - 30) / city.width, (h * 0.83 - 235) / city.height, 38), 15, 38));
+    const boardW = tile * city.width;
+    const boardH = tile * city.height;
+    const x = (w - boardW) / 2;
+    const y = clamp(h * 0.17, 104, 156);
+    return { tile, x, y, boardW, boardH };
+  }
+
+  renderGame(w, h) {
+    const v = this.gameView;
+    if (!v) return this.renderLobby(w, h);
+    const roleRunner = v.role === 'runner';
+    const roleColor = roleRunner ? COLORS.cyanText : '#ffac84';
+    this.addLabel(18, 18, 'THE GETAWAY', 12, COLORS.cyanText, 'left', 'bold');
+    this.addLabel(w - 18, 18, `ROUND ${v.roundNumber} / 2`, 11, COLORS.muted, 'right', 'bold');
+    this.addLabel(w / 2, 18, roleRunner ? 'YOU ARE THE RUNNER' : 'YOU ARE THE HUNTER', 12, roleColor, 'center', 'bold');
+    this.addLabel(w / 2, 48, `TURN ${v.turn} / ${v.maxTurns}     ·     ${roleRunner ? `${v.packages.filter((p) => p.collected).length}/2 INTEL SECURED` : 'TRACK THE RUNNER'}`, 11, COLORS.muted);
+    const opponent = this.room?.players?.[1 - v.ownIndex];
+    if (opponent && !opponent.online) this.addLabel(w / 2, 76, 'OPPONENT OFFLINE · WAITING FOR RECONNECTION', 10, COLORS.amberText, 'center', 'bold');
+
+    const m = this.getBoardMetrics(w, h);
+    this.lastBoardLayout = m;
+    this.drawCity(m, v);
+    this.drawBoardMarkers(m, v);
+    this.drawRoute(m, v);
+
+    const infoY = m.y + m.boardH + 20;
+    const known = roleRunner ? `HUNTER AT  ${v.hunter.x + 1},${v.hunter.y + 1}` : (v.runner ? `RUNNER SPOTTED  ${v.runner.x + 1},${v.runner.y + 1}` : (v.lastKnownRunner ? `LAST PING  ${v.lastKnownRunner.x + 1},${v.lastKnownRunner.y + 1}  ·  ${v.lastSeenAge} TURN(S) AGO` : 'NO SIGNAL'));
+    this.addLabel(w / 2, infoY, known, 11, roleRunner ? '#ffac84' : (v.runner ? COLORS.cyanText : COLORS.amberText), 'center', 'bold');
+    this.addLabel(w / 2, infoY + 21, this.statusMessage || v.lastEvent, 10, '#9bacc0');
+
+    const abilityY = h - 132;
+    this.drawAbilityButtons(w, abilityY, v);
+    const lockLabel = this.locked ? 'MOVE LOCKED  ·  WAITING FOR OPPONENT' : (this.selectedPath.length ? `LOCK IN ${this.selectedPath.length} STEP${this.selectedPath.length === 1 ? '' : 'S'}` : 'LOCK IN POSITION');
+    this.addButton(w / 2, h - 51, Math.min(440, w - 30), 52, lockLabel, () => this.submitMove(), {
+      fill: this.locked ? 0x172331 : 0x123b4a,
+      stroke: this.locked ? 0x334558 : COLORS.cyan,
+      textColor: this.locked ? '#71849a' : '#a0f2f4',
+      disabled: this.locked,
+      fontSize: 13
+    });
+  }
+
+  drawCity(m, view) {
+    const { tile, x, y, boardW, boardH } = m;
+    const g = this.add.graphics();
+    g.fillStyle(0x0a111c, 1).fillRoundedRect(x - 7, y - 7, boardW + 14, boardH + 14, 8);
+    g.lineStyle(1, 0x2a3d52, 0.95).strokeRoundedRect(x - 7, y - 7, boardW + 14, boardH + 14, 8);
+    for (let gy = 0; gy < view.city.height; gy += 1) {
+      for (let gx = 0; gx < view.city.width; gx += 1) {
+        const px = x + gx * tile;
+        const py = y + gy * tile;
+        if (view.city.grid[gy][gx] === 1) {
+          const main = gx % 4 === 0 || gy % 4 === 0;
+          g.fillStyle(main ? COLORS.road : COLORS.road2, 1).fillRect(px, py, tile, tile);
+          g.lineStyle(1, 0x26394d, 0.45).strokeRect(px, py, tile, tile);
+          if (main && gx % 4 === 0 && gy % 4 === 0) {
+            g.fillStyle(0x476078, 0.5).fillCircle(px + tile / 2, py + tile / 2, 1.8);
+          } else if (main && gy % 4 === 0 && gx % 4 !== 0 && gx % 2 === 0) {
+            g.fillStyle(0x65758a, 0.24).fillRect(px + tile * 0.42, py + tile * 0.47, tile * 0.16, tile * 0.06);
+          } else if (main && gx % 4 === 0 && gy % 4 !== 0 && gy % 2 === 0) {
+            g.fillStyle(0x65758a, 0.22).fillRect(px + tile * 0.47, py + tile * 0.42, tile * 0.06, tile * 0.16);
+          }
+        } else {
+          const tone = ((gx * 13 + gy * 7 + view.city.seed) % 5 < 2) ? COLORS.building : COLORS.building2;
+          g.fillStyle(0x0b111a, 0.92).fillRect(px + 1, py + 2, tile - 1, tile - 1);
+          g.fillStyle(tone, 1).fillRoundedRect(px + 2, py + 2, tile - 4, tile - 5, 2);
+          g.fillStyle(0x71859c, 0.12).fillRect(px + 4, py + 4, Math.max(2, tile - 8), 2);
+          if (tile > 22) {
+            g.fillStyle(0x0c1724, 0.75).fillRect(px + tile * 0.25, py + tile * 0.43, tile * 0.15, tile * 0.15);
+            g.fillStyle(0x0c1724, 0.75).fillRect(px + tile * 0.6, py + tile * 0.43, tile * 0.15, tile * 0.15);
+          }
+        }
+      }
+    }
+    // Non-blocking landmark accents.
+    for (const p of [{ x: 8, y: 4 }, { x: 8, y: 8 }, { x: 4, y: 0 }, { x: 12, y: 12 }]) {
+      const px = x + p.x * tile + tile / 2;
+      const py = y + p.y * tile + tile / 2;
+      g.lineStyle(1, 0x4c7187, 0.22).strokeCircle(px, py, tile * 0.23);
+    }
+  }
+
+  drawBoardMarkers(m, v) {
+    const { tile, x, y } = m;
+    const center = (p) => ({ x: x + p.x * tile + tile / 2, y: y + p.y * tile + tile / 2 });
+    const g = this.add.graphics();
+    const exit = center(v.exit);
+    g.fillStyle(0x163b31, 0.95).fillCircle(exit.x, exit.y, tile * 0.39);
+    g.lineStyle(2, COLORS.green, 0.9).strokeCircle(exit.x, exit.y, tile * 0.34);
+    this.addLabel(exit.x, exit.y, 'E', Math.max(10, tile * 0.48), '#9ef0c2', 'center', 'bold');
+
+    v.packages.forEach((p, index) => {
+      if (p.collected) return;
+      const c = center(p);
+      g.fillStyle(0x533c1a, 0.95).fillCircle(c.x, c.y, tile * 0.36);
+      g.lineStyle(2, COLORS.amber, 1).strokeCircle(c.x, c.y, tile * 0.3);
+      this.addLabel(c.x, c.y, '◆', Math.max(9, tile * 0.43), '#ffd98a', 'center', 'bold');
+    });
+
+    if (v.role === 'hunter' && !v.runner && v.lastKnownRunner) {
+      const c = center(v.lastKnownRunner);
+      g.lineStyle(2, COLORS.amber, 0.65).strokeCircle(c.x, c.y, tile * 0.42);
+      this.addLabel(c.x, c.y, '?', Math.max(10, tile * 0.46), '#ffd98a', 'center', 'bold');
+    }
+
+    const hunter = center(v.hunter);
+    g.fillStyle(0x3f2525, 1).fillCircle(hunter.x, hunter.y, tile * 0.38);
+    g.lineStyle(2, 0xff997d, 1).strokeCircle(hunter.x, hunter.y, tile * 0.37);
+    this.addLabel(hunter.x, hunter.y, 'H', Math.max(9, tile * 0.43), '#ffe0d4', 'center', 'bold');
+
+    if (v.runner) {
+      const runner = center(v.runner);
+      g.fillStyle(0x103843, 1).fillCircle(runner.x, runner.y, tile * 0.38);
+      g.lineStyle(2, COLORS.cyan, 1).strokeCircle(runner.x, runner.y, tile * 0.37);
+      this.addLabel(runner.x, runner.y, 'R', Math.max(9, tile * 0.43), '#d8fcff', 'center', 'bold');
+    }
+
+    // Interactive hit targets are drawn after all map art.
+    for (let gy = 0; gy < v.city.height; gy += 1) {
+      for (let gx = 0; gx < v.city.width; gx += 1) {
+        if (v.city.grid[gy][gx] !== 1) continue;
+        const hit = this.add.rectangle(x + gx * tile + tile / 2, y + gy * tile + tile / 2, tile, tile, 0xffffff, 0.001);
+        hit.setInteractive();
+        hit.on('pointerdown', () => this.chooseDestination({ x: gx, y: gy }));
+      }
+    }
+  }
+
+  drawRoute(m, v) {
+    if (!this.selectedPath.length || this.locked) return;
+    const { tile, x, y } = m;
+    const start = v.role === 'runner' ? v.runner : v.hunter;
+    if (!start) return;
+    const pts = [start, ...this.selectedPath];
+    const g = this.add.graphics();
+    g.lineStyle(3, v.role === 'runner' ? COLORS.cyan : COLORS.amber, 0.8);
+    for (let i = 1; i < pts.length; i += 1) {
+      const a = pts[i - 1]; const b = pts[i];
+      g.lineBetween(x + a.x * tile + tile / 2, y + a.y * tile + tile / 2, x + b.x * tile + tile / 2, y + b.y * tile + tile / 2);
+    }
+    this.selectedPath.forEach((p, index) => {
+      const cx = x + p.x * tile + tile / 2;
+      const cy = y + p.y * tile + tile / 2;
+      g.fillStyle(v.role === 'runner' ? COLORS.cyan : COLORS.amber, 0.9).fillCircle(cx, cy, tile * 0.12);
+      this.addLabel(cx, cy - tile * 0.31, String(index + 1), Math.max(8, tile * 0.25), '#ffffff', 'center', 'bold');
+    });
+  }
+
+  drawAbilityButtons(w, y, v) {
+    const isRunner = v.role === 'runner';
+    const abilities = isRunner ? [
+      { id: 'move', label: 'MOVE  ·  2', sub: 'quiet route', charge: null },
+      { id: 'sprint', label: `SPRINT  ·  3  ×${v.ownCharges.sprint}`, sub: 'leaves a trail', charge: v.ownCharges.sprint },
+      { id: 'ghost', label: `GHOST  ·  1  ×${v.ownCharges.ghost}`, sub: 'blocks scans', charge: v.ownCharges.ghost }
+    ] : [
+      { id: 'patrol', label: 'PATROL  ·  2', sub: 'standard move', charge: null },
+      { id: 'boost', label: `BOOST  ·  3  ×${v.ownCharges.boost}`, sub: 'fast pursuit', charge: v.ownCharges.boost },
+      { id: 'scan', label: `SCAN  ·  1  ×${v.ownCharges.scan}`, sub: 'reveal radius 4', charge: v.ownCharges.scan }
+    ];
+    const gap = 8;
+    const bw = (w - 30 - gap * 2) / 3;
+    abilities.forEach((ability, index) => {
+      const x = 15 + bw / 2 + index * (bw + gap);
+      const selected = this.selectedAbility === ability.id;
+      const disabled = this.locked || ability.charge === 0;
+      this.addButton(x, y, bw, 52, `${ability.label}\n${ability.sub}`, () => {
+        this.selectedAbility = ability.id;
+        this.selectedPath = [];
+        this.statusMessage = ability.id === 'scan' ? 'Move to a tile. The scan searches a radius of 4 around your final position.' : 'Choose a reachable street tile to plot your route.';
+        this.render();
+      }, {
+        fill: selected ? (isRunner ? 0x10404a : 0x48351d) : 0x101c2b,
+        stroke: selected ? (isRunner ? COLORS.cyan : COLORS.amber) : COLORS.line,
+        textColor: disabled ? '#66788c' : (selected ? '#ffffff' : '#b8c7d8'),
+        disabled,
+        fontSize: clamp(w * 0.028, 9, 12),
+        bold: selected
+      });
+    });
+  }
+
+  getMaxSteps() {
+    const v = this.gameView;
+    const ability = this.selectedAbility;
+    if (ability === 'sprint' || ability === 'boost') return 3;
+    if (ability === 'ghost' || ability === 'scan') return 1;
+    return 2;
+  }
+
+  chooseDestination(destination) {
+    const v = this.gameView;
+    if (!v || this.locked) return;
+    const start = v.role === 'runner' ? v.runner : v.hunter;
+    if (!start) return;
+    const path = this.findPath(v.city.grid, start, destination);
+    if (!path) {
+      this.statusMessage = 'That block is closed. Choose another street.';
+      this.render();
+      return;
+    }
+    const maxSteps = this.getMaxSteps();
+    if (path.length > maxSteps) {
+      this.statusMessage = `That route needs ${path.length} steps. This action allows ${maxSteps}.`;
+      this.render();
+      return;
+    }
+    this.selectedPath = path;
+    this.statusMessage = path.length ? `Route plotted · ${path.length} step${path.length === 1 ? '' : 's'}. Lock it when ready.` : 'Holding position. Lock in to resolve this turn.';
+    this.render();
+  }
+
+  findPath(grid, start, destination) {
+    const h = grid.length;
+    const w = grid[0].length;
+    if (start.x === destination.x && start.y === destination.y) return [];
+    const key = (p) => `${p.x},${p.y}`;
+    const queue = [{ ...start }];
+    const visited = new Map([[key(start), null]]);
+    const dirs = [{ x: 1, y: 0 }, { x: -1, y: 0 }, { x: 0, y: 1 }, { x: 0, y: -1 }];
+    while (queue.length) {
+      const current = queue.shift();
+      if (current.x === destination.x && current.y === destination.y) break;
+      for (const d of dirs) {
+        const next = { x: current.x + d.x, y: current.y + d.y };
+        if (next.x < 0 || next.x >= w || next.y < 0 || next.y >= h || grid[next.y][next.x] !== 1 || visited.has(key(next))) continue;
+        visited.set(key(next), current);
+        queue.push(next);
+      }
+    }
+    if (!visited.has(key(destination))) return null;
+    const path = [];
+    let cursor = { ...destination };
+    while (key(cursor) !== key(start)) {
+      path.push(cursor);
+      cursor = visited.get(key(cursor));
+    }
+    return path.reverse();
+  }
+
+  submitMove() {
+    if (this.locked || !this.gameView) return;
+    const plan = { ability: this.selectedAbility, path: this.selectedPath };
+    this.socket.emit('turn:submit', { plan }, (result) => {
+      if (!result?.ok) {
+        this.statusMessage = result?.error || 'Move rejected. Choose another route.';
+        this.render();
+        return;
+      }
+      this.locked = true;
+      this.statusMessage = 'Move locked. The city resolves when both players commit.';
+      this.render();
+    });
+  }
+
+  renderRoundEnd(w, h) {
+    const v = this.gameView;
+    if (!v) return this.renderLobby(w, h);
+    const won = v.outcome?.winnerIndex === v.ownIndex;
+    this.addLabel(w / 2, h * 0.3, `ROUND ${v.roundNumber} COMPLETE`, 11, COLORS.cyanText, 'center', 'bold');
+    this.addLabel(w / 2, h * 0.3 + 56, won ? 'CHASE WON' : 'CHASE LOST', clamp(w * 0.07, 30, 48), won ? '#8ce8b1' : '#ff9297', 'center', 'bold');
+    this.addPanel(w / 2, h * 0.58, Math.min(430, w - 42), 158, 0x101b2a);
+    this.addLabel(w / 2, h * 0.58 - 52, v.outcome?.reason === 'escaped' ? 'The runner reached extraction.' : (v.outcome?.reason === 'timeout' ? 'The district was locked down.' : 'The hunter made the capture.'), 14, COLORS.text);
+    this.addLabel(w / 2, h * 0.58 - 12, `INTEL  ${v.outcome?.packagesCollected || 0}/2     ·     TURNS  ${v.outcome?.turns || v.turn}`, 12, COLORS.muted);
+    this.addLabel(w / 2, h * 0.58 + 27, `SCORE  ${v.scores[0]}  —  ${v.scores[1]}`, 20, COLORS.amberText, 'center', 'bold');
+    if (v.roundNumber === 1) {
+      this.addButton(w / 2, h * 0.79, Math.min(350, w - 42), 54, 'READY FOR ROLE SWITCH', () => this.readyNextRound(), { fill: 0x123b4a, stroke: COLORS.cyan, textColor: '#9cf3f7' });
+      this.addLabel(w / 2, h * 0.85, 'Round 2 swaps runner and hunter. Same city, reversed route.', 11, COLORS.muted);
+    } else {
+      this.addLabel(w / 2, h * 0.79, 'Final results are being prepared…', 12, COLORS.muted);
+    }
+    if (this.statusMessage) this.addLabel(w / 2, h - 52, this.statusMessage, 11, COLORS.amberText);
+  }
+
+  renderMatchEnd(w, h) {
+    const result = this.matchResult || { winner: null, scores: [0, 0], players: ['PLAYER 1', 'PLAYER 2'] };
+    const winnerName = result.winner === null ? null : result.players[result.winner];
+    const myIndex = this.playerIndex ?? this.readSession()?.playerIndex ?? 0;
+    const won = result.winner === null || result.winner === myIndex;
+    this.addLabel(w / 2, h * 0.25, 'THE CITY HAS SPOKEN', 11, COLORS.cyanText, 'center', 'bold');
+    this.addLabel(w / 2, h * 0.25 + 58, result.winner === null ? 'DRAW' : `${winnerName} WINS`, clamp(w * 0.07, 29, 48), won ? '#8ce8b1' : '#ff9297', 'center', 'bold');
+    this.addPanel(w / 2, h * 0.54, Math.min(430, w - 42), 150, 0x101b2a);
+    this.addLabel(w / 2, h * 0.54 - 42, `${result.players[0]}     VS     ${result.players[1]}`, 12, COLORS.muted);
+    this.addLabel(w / 2, h * 0.54 + 5, `${result.scores[0]}  —  ${result.scores[1]}`, 32, COLORS.amberText, 'center', 'bold');
+    this.addButton(w / 2, h * 0.74, Math.min(350, w - 42), 54, 'PLAY AGAIN', () => this.rematch(), { fill: 0x123b4a, stroke: COLORS.cyan, textColor: '#9cf3f7' });
+    this.addButton(w / 2, h * 0.82, Math.min(350, w - 42), 44, 'LEAVE MATCH', () => this.leaveRoom(), { fill: 0x142236 });
+    if (this.statusMessage) this.addLabel(w / 2, h - 52, this.statusMessage, 11, COLORS.amberText);
+  }
+}
