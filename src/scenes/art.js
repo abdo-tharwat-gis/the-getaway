@@ -84,8 +84,6 @@ export function nightScene(scene, w, h, { horizon = Math.round(h * 0.62), seed =
     g.fillStyle(0xd08a3a, 0.012 + i * 0.004);
     g.fillRect(0, horizon - 30 - i * 22, w, 34 + i * 22);
   }
-  g.fillStyle(0xf2b64c, 0.07);
-  g.fillRect(0, horizon - 6, w, 8);
   g.fillStyle(0xffd08a, 0.05);
   g.fillRect(0, horizon - 26, w, 24);
 

@@ -646,7 +646,7 @@ export default class GameScene extends Phaser.Scene {
     const bothPresent = Boolean(players[0] && players[1]);
     const me = players[this.playerIndex ?? 0];
     const ready = Boolean(me?.ready);
-    this.addButton(w / 2, cy + 233, bw, 52, ready ? 'WAITING FOR OPPONENT…' : 'I’M READY', () => this.emitReady(), { fill: 0x123b4a, stroke: COLORS.cyan, textColor: '#9cf3f7', disabled: !bothPresent || ready });
+    this.addButton(w / 2, cy + 233, bw, 52, ready ? 'WAITING FOR OPPONENT…' : 'I’M READY', () => this.emitReady(), { fill: 0xf2b64c, topFill: 0xffd27a, stroke: 0xffe0a3, textColor: '#1a1206', radius: 12, disabled: !bothPresent || ready });
     this.addLabel(w / 2, cy + 288, bothPresent ? 'Runner: collect both gold Intel drops, then reach E. Hunter: close to within one tile.' : 'Send the invite. Both players ready up to start the chase.', 11, COLORS.muted);
     if (this.statusMessage) this.addLabel(w / 2, h - 52, this.statusMessage, 11, COLORS.amberText);
   }
@@ -917,7 +917,7 @@ export default class GameScene extends Phaser.Scene {
     this.addLabel(w / 2, h * 0.58 - 12, `INTEL  ${v.outcome?.packagesCollected || 0}/2     ·     TURNS  ${v.outcome?.turns || v.turn}`, 12, COLORS.muted);
     this.addLabel(w / 2, h * 0.58 + 27, `SCORE  ${v.scores[0]}  —  ${v.scores[1]}`, 20, COLORS.amberText, 'center', 'bold');
     if (v.roundNumber === 1) {
-      this.addButton(w / 2, h * 0.79, Math.min(350, w - 42), 54, 'READY FOR ROLE SWITCH', () => this.readyNextRound(), { fill: 0x123b4a, stroke: COLORS.cyan, textColor: '#9cf3f7' });
+      this.addButton(w / 2, h * 0.79, Math.min(350, w - 42), 54, 'READY FOR ROLE SWITCH', () => this.readyNextRound(), { fill: 0xf2b64c, topFill: 0xffd27a, stroke: 0xffe0a3, textColor: '#1a1206', radius: 12 });
       this.addLabel(w / 2, h * 0.85, 'Round 2 swaps runner and hunter. Same city, reversed route.', 11, COLORS.muted);
     } else {
       this.addLabel(w / 2, h * 0.79, 'Final results are being prepared…', 12, COLORS.muted);
@@ -935,8 +935,8 @@ export default class GameScene extends Phaser.Scene {
     this.addPanel(w / 2, h * 0.54, Math.min(430, w - 42), 150, 0x101b2a);
     this.addLabel(w / 2, h * 0.54 - 42, `${result.players[0]}     VS     ${result.players[1]}`, 12, COLORS.muted);
     this.addLabel(w / 2, h * 0.54 + 5, `${result.scores[0]}  —  ${result.scores[1]}`, 32, COLORS.amberText, 'center', 'bold');
-    this.addButton(w / 2, h * 0.74, Math.min(350, w - 42), 54, 'PLAY AGAIN', () => this.rematch(), { fill: 0x123b4a, stroke: COLORS.cyan, textColor: '#9cf3f7' });
-    this.addButton(w / 2, h * 0.82, Math.min(350, w - 42), 44, 'LEAVE MATCH', () => this.leaveRoom(), { fill: 0x142236 });
+    this.addButton(w / 2, h * 0.74, Math.min(350, w - 42), 54, 'PLAY AGAIN', () => this.rematch(), { fill: 0xf2b64c, topFill: 0xffd27a, stroke: 0xffe0a3, textColor: '#1a1206', radius: 12 });
+    this.addButton(w / 2, h * 0.82, Math.min(350, w - 42), 44, 'LEAVE MATCH', () => this.leaveRoom(), { fill: 0x14161a, topFill: 0x1b1e23, stroke: 0x3a3f46 });
     if (this.statusMessage) this.addLabel(w / 2, h - 52, this.statusMessage, 11, COLORS.amberText);
   }
 }
