@@ -31,9 +31,9 @@ const noise = (x, y, seed = 0) => {
 
 function skyline(g, w, horizon, layer, seed) {
   const tones = [
-    { body: 0x1a3044, rim: 0x4f8ba6, minH: 60, maxH: 150, win: 0.46, cols: 9, rows: 11 },
-    { body: 0x122433, rim: 0x63a3bb, minH: 100, maxH: 240, win: 0.58, cols: 10, rows: 12 },
-    { body: 0x0a141d, rim: 0x8ac6d8, minH: 160, maxH: 350, win: 0.66, cols: 11, rows: 13 }
+    { body: 0x0c1723, rim: 0x3d6c82, minH: 60, maxH: 150, win: 0.40, cols: 9, rows: 11 },
+    { body: 0x132635, rim: 0x548fa8, minH: 100, maxH: 240, win: 0.52, cols: 10, rows: 12 },
+    { body: 0x1c3449, rim: 0x79b3c9, minH: 160, maxH: 350, win: 0.62, cols: 11, rows: 13 }
   ][layer];
   let x = -40;
   let i = 0;
